@@ -1,5 +1,30 @@
 // Gemini API 호출 서버 함수 (Vercel Web Fetch API & 로컬 Vite 개발 서버 호환)
-const CANDIDATE_MODELS = ['gemini-3.8-flash'];
+// 3.8은 답이 몇 분씩 걸리고 '바쁨'이 잦아서 3.6을 쓴다. 바쁘다고 바로 거절되면 한 번 더 부른다
+const CANDIDATE_MODELS = ['gemini-3.6-flash', 'gemini-3.6-flash'];
+const TIMEOUT_MS = 50_000;
+
+// 가입은 누구나 할 수 있어서, 로그인만 확인하면 남이 새로 가입해 이 키를 쓸 수 있다.
+// 그래서 이 날짜 전에 만든 계정만 받는다 (계정을 새로 만들면 여기도 바꿀 것)
+const ACCOUNTS_BEFORE = '2027-01-01T00:00:00Z';
+
+// 화면은 글자만 보여주므로 굵은 글씨·제목 기호를 뺀다
+const plainText = (text: string) => text.replace(/\*\*/g, '').replace(/^#{1,6}\s+/gm, '').replace(/^\* /gm, '- ');
+
+// .env와 같은 값. 서버 함수는 .env를 못 읽어서 여기에도 적는다 (화면 코드에 원래 공개되는 값이라 비밀이 아님)
+const SUPABASE_URL = 'https://uetrryxlukiwtwtomvfi.supabase.co';
+const SUPABASE_PUBLIC_KEY = 'sb_publishable__LHmbQom7dpVSx5B4NbPwA_srWLXuGS';
+
+async function isOwner(request: Request): Promise<boolean> {
+  // 로그인 없이 쓰는 로컬 미리보기에서만 켜진다 (vite.config.ts). 사이트에는 이 값이 없다
+  if (process.env.ADVICE_LOCAL === '1') return true;
+
+  const auth = request.headers.get('authorization') ?? '';
+  if (!/^Bearer \S+$/.test(auth)) return false;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers: { apikey: SUPABASE_PUBLIC_KEY, Authorization: auth } });
+  if (!res.ok) return false;
+  const user: any = await res.json();
+  return Boolean(user?.id) && !user.is_anonymous && Date.parse(user.created_at) < Date.parse(ACCOUNTS_BEFORE);
+}
 
 const SYSTEM_PROMPT = `너는 한국 1인 기업가를 위한 친근하고 솔직하며 매우 똑똑한 1:1 전담 맞춤 재무 파트너야.
 사용자가 제공한 전체 가계부 내역(최근 수입 건별 내역, 지출 건별 카테고리와 세부메모, 고정비 현황, 현재 전재산 등)을 세세하게 전부 다 훑어보고 종합 분석해.
@@ -35,12 +60,14 @@ async function callGemini(summary: any, qa: { q: string; a: string }[], apiKey: 
   }
 
   let lastError: Error | null = null;
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
 
   for (const modelName of CANDIDATE_MODELS) {
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        signal: deadline,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ role: 'user', parts: [{ text: userText }] }],
@@ -66,11 +93,12 @@ async function callGemini(summary: any, qa: { q: string; a: string }[], apiKey: 
         lastError = new Error(`Gemini ${modelName} 응답이 비어 있습니다.`);
         continue;
       }
-      return { adviceText: text };
+      return { adviceText: plainText(text) };
     } catch (err: any) {
       if (err?.message?.includes('API 키 인증 실패')) {
         throw err;
       }
+      if (deadline.aborted) throw new Error('AI가 너무 오래 걸려서 멈췄어. 잠시 뒤 다시 해 줘.');
       lastError = err instanceof Error ? err : new Error(String(err));
       continue;
     }
@@ -87,7 +115,7 @@ async function callGeminiChat(summary: any, chatMessages: { role: 'user' | 'assi
 사용자의 최우선 핵심 목표는 [${goal}]이야. 대화할 때 사용자가 이 목표를 달성할 수 있도록 지출 관리, 저축, 사업 마진 등에 대해 항상 목표 관점에서 실질적인 솔루션을 제시하고 격려해줘.
 항상 다정하고 실용적인 존댓말로, 띄어쓰기와 문단 구분을 깔끔하게 해서 읽기 편하게 답변해줘.
 번 돈을 말할 때는 매출·총수입 대신 이번달_순수익 숫자를 '순수입'이라고 불러서 말해줘. 사용자가 매출을 직접 물어볼 때만 매출을 말해.
-답변 분량은 공백 포함 300~400자 이내로 짧게, 질문에 대한 핵심 답과 바로 할 수 있는 행동 1~2개만 말해줘.
+답변 분량은 공백 포함 300~400자 이내로 짧게, 질문에 대한 핵심 답과 바로 할 수 있는 행동 1~2개만 말해줘. 별표(**)나 # 같은 꾸밈 기호와 이모지는 쓰지 마.
 사용자의 가계부 요약 데이터(JSON):
 ${JSON.stringify(summary, null, 2)}
 `;
@@ -102,12 +130,14 @@ ${JSON.stringify(summary, null, 2)}
   ];
 
   let lastError: Error | null = null;
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
 
   for (const modelName of CANDIDATE_MODELS) {
     try {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        signal: deadline,
         body: JSON.stringify({
           contents,
           generationConfig: {
@@ -131,11 +161,12 @@ ${JSON.stringify(summary, null, 2)}
         lastError = new Error(`Gemini 채팅 ${modelName} 응답이 비어 있습니다.`);
         continue;
       }
-      return { reply: text };
+      return { reply: plainText(text) };
     } catch (err: any) {
       if (err?.message?.includes('API 키 인증 실패')) {
         throw err;
       }
+      if (deadline.aborted) throw new Error('AI가 너무 오래 걸려서 멈췄어. 잠시 뒤 다시 해 줘.');
       lastError = err instanceof Error ? err : new Error(String(err));
       continue;
     }
@@ -156,12 +187,12 @@ async function handleWebRequest(request: Request): Promise<Response> {
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
 
-  const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  if (!apiKey) {
-    return json({ error: 'GEMINI_API_KEY 환경변수가 설정되지 않았어요.' }, 500);
-  }
-
   try {
+    if (!(await isOwner(request))) return json({ error: '로그인한 주인만 쓸 수 있어. 로그아웃했다가 다시 로그인해 줘.' }, 401);
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) return json({ error: '사이트에 GEMINI_API_KEY가 아직 없어.' }, 500);
+
     const body: any = await request.json();
     if (!body?.summary) {
       return json({ error: '가계부 요약 데이터가 필요합니다.' }, 400);

@@ -8,12 +8,13 @@ const devApiPlugin = (env: Record<string, string>) => ({
     server.middlewares.use('/api/advice', async (req: any, res: any) => {
       try {
         process.env.GEMINI_API_KEY = env.GEMINI_API_KEY
+        process.env.ADVICE_LOCAL = env.VITE_SUPABASE_URL ? '' : '1'
         const chunks: Buffer[] = []
         for await (const chunk of req) chunks.push(chunk)
         const mod = await server.ssrLoadModule('/api/advice.ts')
         const request = new Request('http://localhost/api/advice', {
           method: req.method,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', authorization: req.headers.authorization ?? '' },
           body: req.method === 'POST' ? Buffer.concat(chunks) : undefined,
         })
         const response: Response = await mod.POST(request)

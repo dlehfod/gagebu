@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { type Income, type Expense, type Settings, type FixedExpense, CATEGORIES } from '../types';
 import { ArrowUp, Download } from 'lucide-react';
 import { plain } from '../lib/calc';
+import { supabase } from '../lib/supabase';
 import { Section } from './ui';
 
 interface AdviceProps {
@@ -113,6 +114,16 @@ const generateSingleAdviceText = ({ incomes, expenses, settings, fixedExpenses, 
   return paragraphs.join('\n\n');
 };
 
+// 조언 서버는 로그인한 주인만 쓸 수 있어서 로그인 표를 같이 보낸다
+const askServer = async (body: object) => {
+  const token = (await supabase?.auth.getSession())?.data.session?.access_token;
+  return fetch('/api/advice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+};
+
 // AI에 보낼 종합 데이터 (전체 상세 거래 내역 포함)
 const buildSummary = ({ incomes, expenses, settings, fixedExpenses, paidFixedIds }: AdviceProps) => {
   const now = new Date();
@@ -212,11 +223,7 @@ export const Advice: React.FC<AdviceProps> = props => {
     const summary = buildSummary(props);
 
     try {
-      const res = await fetch('/api/advice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ summary }),
-      });
+      const res = await askServer({ summary });
 
       const json = await res.json().catch(() => null);
 
@@ -252,14 +259,7 @@ export const Advice: React.FC<AdviceProps> = props => {
     const summary = buildSummary(props);
 
     try {
-      const res = await fetch('/api/advice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          summary,
-          chatMessages: newMessages,
-        }),
-      });
+      const res = await askServer({ summary, chatMessages: newMessages });
 
       const json = await res.json().catch(() => null);
       if (res.ok && json?.reply) {
