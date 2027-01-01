@@ -2,23 +2,109 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
+@layer base {
+  :root {
+    color-scheme: light;
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply m-0 bg-white text-ink font-sans antialiased;
+    font-variant-numeric: tabular-nums;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  ::selection {
+    @apply bg-ink text-white;
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
+
+  input::placeholder {
+    @apply text-sub;
+    opacity: 1;
+  }
 }
 
-body {
-  margin: 0;
-  background-color: #f8f9fa;
-  color: #191f28;
-  font-variant-numeric: tabular-nums;
-  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@layer components {
+  /* 장부에서 최종 합계 아래 긋는 이중 밑줄. 순수입·순자산에만 쓴다. */
+  .final-total {
+    @apply inline-block pb-1.5 font-extrabold tracking-[-0.03em];
+    border-bottom: 4px double currentColor;
+  }
+
+  .btn {
+    @apply inline-flex h-12 items-center justify-center gap-1.5 rounded-xl px-5 text-base font-semibold transition-colors duration-150 disabled:cursor-not-allowed;
+  }
+  .btn-ink {
+    @apply btn bg-ink text-white hover:bg-ink-soft disabled:bg-line disabled:text-sub;
+  }
+  .btn-line {
+    @apply btn border border-line bg-white text-ink hover:bg-wash;
+  }
+  .btn-small {
+    @apply inline-flex h-11 items-center gap-1 rounded-lg px-2.5 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-wash;
+  }
+
+  .field {
+    @apply h-12 w-full min-w-0 rounded-xl border border-line bg-white px-3.5 text-base text-ink transition-colors duration-150 hover:border-sub focus:border-ink focus:outline-none;
+  }
+
+  .chip {
+    @apply inline-flex h-11 items-center rounded-lg border border-line bg-white px-3.5 text-sm font-medium text-ink transition-colors duration-150 hover:border-ink;
+  }
+  .chip-on {
+    @apply border-ink bg-ink text-white;
+  }
+
+  .rows > * + * {
+    @apply border-t border-line;
+  }
+
+  /* 입력창: 폰에서는 아래에서 올라오고, PC에서는 가운데 뜬다 */
+  .sheet {
+    @apply m-0 mt-auto w-full max-w-none rounded-t-2xl bg-white p-0 text-ink;
+    max-height: calc(100dvh - 2rem);
+    padding-bottom: var(--kb, 0px);
+  }
+  .sheet[open] {
+    animation: sheet-up 220ms var(--ease-out);
+  }
+  .sheet::backdrop {
+    background: rgb(20 22 26 / 0.55);
+  }
+  @media (min-width: 768px) {
+    .sheet {
+      @apply m-auto max-w-[460px] rounded-2xl;
+    }
+  }
 }
 
-/* 숫자 입력시 스핀 버튼 숨김 */
-input[type="number"]::-webkit-inner-spin-button,
-input[type="number"]::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
+@keyframes sheet-up {
+  from {
+    transform: translateY(28px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

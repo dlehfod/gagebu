@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase';
+import { withoutSnack } from './calc';
 import type { Income, Expense, FixedExpense, Asset, Settings, AssetAdjustment, MonthlySaving } from '../types';
 
 const STORAGE_KEYS = {
@@ -40,7 +41,7 @@ const DEFAULT_FIXED_EXPENSES: FixedExpense[] = [
 const DEFAULT_FIXED_TAGS: string[] = ['통신비', '월세/관리비', '보험료', '구독료(OTT/음악)', '교통/주유'];
 const DEFAULT_BUSINESS_TAGS: string[] = ['광고비', '바이브코딩', '세금', '기타'];
 const DEFAULT_FOOD_TAGS: string[] = ['한끼', '장보기', '생필품', '기타'];
-const DEFAULT_ENTERTAINMENT_TAGS: string[] = ['나이트', '차비', '여자만남', '어플', '군것질', '술값', '기타'];
+const DEFAULT_ENTERTAINMENT_TAGS: string[] = ['나이트', '차비', '여자만남', '어플', '술값', '기타'];
 const DEFAULT_SHOPPING_TAGS: string[] = ['옷', '기타물건'];
 
 export const storageService = {
@@ -73,7 +74,8 @@ export const storageService = {
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.from('incomes').insert(newItem).select().single();
-      if (!error && data) return data;
+      if (error) throw error;
+      return data;
     }
 
     const current = await this.getIncomes();
@@ -84,7 +86,8 @@ export const storageService = {
 
   async updateIncome(id: string, updates: Partial<Income>): Promise<void> {
     if (isSupabaseConfigured && supabase) {
-      await supabase.from('incomes').update(updates).eq('id', id);
+      const { error } = await supabase.from('incomes').update(updates).eq('id', id);
+      if (error) throw error;
       return;
     }
     const current = await this.getIncomes();
@@ -94,7 +97,8 @@ export const storageService = {
 
   async deleteIncome(id: string): Promise<void> {
     if (isSupabaseConfigured && supabase) {
-      await supabase.from('incomes').delete().eq('id', id);
+      const { error } = await supabase.from('incomes').delete().eq('id', id);
+      if (error) throw error;
       return;
     }
     const current = await this.getIncomes();
@@ -131,7 +135,8 @@ export const storageService = {
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.from('expenses').insert(newItem).select().single();
-      if (!error && data) return data;
+      if (error) throw error;
+      return data;
     }
 
     const current = await this.getExpenses();
@@ -142,7 +147,8 @@ export const storageService = {
 
   async updateExpense(id: string, updates: Partial<Expense>): Promise<void> {
     if (isSupabaseConfigured && supabase) {
-      await supabase.from('expenses').update(updates).eq('id', id);
+      const { error } = await supabase.from('expenses').update(updates).eq('id', id);
+      if (error) throw error;
       return;
     }
     const current = await this.getExpenses();
@@ -152,7 +158,8 @@ export const storageService = {
 
   async deleteExpense(id: string): Promise<void> {
     if (isSupabaseConfigured && supabase) {
-      await supabase.from('expenses').delete().eq('id', id);
+      const { error } = await supabase.from('expenses').delete().eq('id', id);
+      if (error) throw error;
       return;
     }
     const current = await this.getExpenses();
@@ -252,7 +259,8 @@ export const storageService = {
 
   async updateAsset(id: string, updates: Partial<Asset>): Promise<void> {
     if (isSupabaseConfigured && supabase) {
-      await supabase.from('assets').update(updates).eq('id', id);
+      const { error } = await supabase.from('assets').update(updates).eq('id', id);
+      if (error) throw error;
       return;
     }
     const current = await this.getAssets();
@@ -597,7 +605,7 @@ export const storageService = {
       const raw = localStorage.getItem(STORAGE_KEYS.ENTERTAINMENT_TAGS);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return Array.from(new Set(parsed));
+        if (Array.isArray(parsed) && parsed.length > 0) return withoutSnack(Array.from(new Set(parsed)));
       }
     } catch {}
     localStorage.setItem(STORAGE_KEYS.ENTERTAINMENT_TAGS, JSON.stringify(DEFAULT_ENTERTAINMENT_TAGS));

@@ -1,5 +1,5 @@
-// Gemini API 호출 서버 함수 (Vercel Node.js & Edge / 로컬 호환)
-const CANDIDATE_MODELS = ['gemini-3.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+// Gemini API 호출 서버 함수 (Vercel Web Fetch API & 로컬 Vite 개발 서버 호환)
+const CANDIDATE_MODELS = ['gemini-3.8-flash'];
 
 const SYSTEM_PROMPT = `너는 한국 1인 기업가를 위한 친근하고 솔직하며 매우 똑똑한 1:1 전담 맞춤 재무 파트너야.
 사용자가 제공한 전체 가계부 내역(최근 수입 건별 내역, 지출 건별 카테고리와 세부메모, 고정비 현황, 현재 전재산 등)을 세세하게 전부 다 훑어보고 종합 분석해.
@@ -24,18 +24,8 @@ const SYSTEM_PROMPT = `너는 한국 1인 기업가를 위한 친근하고 솔�
 4. 대표님의 최우선 목표인 [사용자_재정목표, 예: 총자산 1억 모으기]를 달성하기 위해, 지금 시점에서 어디를 조이고 어디를 집중해야 하는지 현실적이고 따뜻하며 솔직한 통찰을 전해줘.
 5. 문단과 단락 구분을 넉넉하고 읽기 편하게 띄어쓰기를 잘해서 작성하고, 친근하고 신뢰감 있는 다정한 존댓말로 써줘.
 6. 투자 종목 추천이나 대출 권유 같은 금융상품 판매성 발언은 절대 하지 마.
-7. [분량] 전체 공백 포함 700~900자 안으로 짧고 굵게 써. 가장 중요한 포인트 2~3개만 골라서 말하고, 나머지는 과감히 생략해. 인사말·맺음말은 한 줄 이내.`;
-
-const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    adviceText: {
-      type: 'STRING',
-      description: '틀이나 템플릿 없이 자연스럽고 깊이 있게 작성된 자유 형식의 맞춤 재무 조언 본문 (줄바꿈과 문단 구분이 잘 된 텍스트)',
-    },
-  },
-  required: ['adviceText'],
-};
+7. 매출·총수입 합계 금액은 글에 쓰지 마. 번 돈을 말할 때는 이번달_순수익 숫자를 '순수입'이라고 불러서 써.
+8. [분량] 전체 공백 포함 700~900자 안으로 짧고 굵게 써. 가장 중요한 포인트 2~3개만 골라서 말하고, 나머지는 과감히 생략해. 인사말·맺음말은 한 줄 이내.`;
 
 async function callGemini(summary: any, qa: { q: string; a: string }[], apiKey: string) {
   let userText = `이번 달 가계부 전체 데이터(JSON):\n${JSON.stringify(summary, null, 2)}`;
@@ -56,31 +46,33 @@ async function callGemini(summary: any, qa: { q: string; a: string }[], apiKey: 
           contents: [{ role: 'user', parts: [{ text: userText }] }],
           generationConfig: {
             temperature: 0.7,
-            responseMimeType: 'application/json',
-            responseSchema: RESPONSE_SCHEMA,
           },
         }),
       });
 
       if (!res.ok) {
         const detail = await res.text();
-        // 404(모델 없음)인 경우 다음 최신 모델로 시도
-        if (res.status === 404) {
-          console.warn(`모델 ${modelName} 미지원(404), 다음 후보 모델로 시도합니다.`);
-          lastError = new Error(`Gemini ${modelName} 미지원: ${detail.slice(0, 100)}`);
-          continue;
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`Gemini API 키 인증 실패 (${res.status}): ${detail.slice(0, 150)}`);
         }
-        throw new Error(`Gemini 호출 실패 (${res.status}): ${detail.slice(0, 150)}`);
+        console.warn(`모델 ${modelName} 호출 실패(${res.status}), 다음 후보 모델로 시도합니다.`);
+        lastError = new Error(`Gemini ${modelName} 실패 (${res.status}): ${detail.slice(0, 120)}`);
+        continue;
       }
 
       const data = await res.json();
-      const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '';
-      return JSON.parse(text);
-    } catch (err: any) {
-      if (err.message && err.message.includes('404')) {
+      const text: string = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('').trim() || '';
+      if (!text) {
+        lastError = new Error(`Gemini ${modelName} 응답이 비어 있습니다.`);
         continue;
       }
-      throw err;
+      return { adviceText: text };
+    } catch (err: any) {
+      if (err?.message?.includes('API 키 인증 실패')) {
+        throw err;
+      }
+      lastError = err instanceof Error ? err : new Error(String(err));
+      continue;
     }
   }
 
@@ -94,6 +86,7 @@ async function callGeminiChat(summary: any, chatMessages: { role: 'user' | 'assi
 - 타로 상담: 재택근무로 직접 전화나 카카오톡을 통해 고객과 1:1로 시간을 들여 상담하는 직접 수익 모델 (절대 자동화가 아님)
 사용자의 최우선 핵심 목표는 [${goal}]이야. 대화할 때 사용자가 이 목표를 달성할 수 있도록 지출 관리, 저축, 사업 마진 등에 대해 항상 목표 관점에서 실질적인 솔루션을 제시하고 격려해줘.
 항상 다정하고 실용적인 존댓말로, 띄어쓰기와 문단 구분을 깔끔하게 해서 읽기 편하게 답변해줘.
+번 돈을 말할 때는 매출·총수입 대신 이번달_순수익 숫자를 '순수입'이라고 불러서 말해줘. 사용자가 매출을 직접 물어볼 때만 매출을 말해.
 답변 분량은 공백 포함 300~400자 이내로 짧게, 질문에 대한 핵심 답과 바로 할 수 있는 행동 1~2개만 말해줘.
 사용자의 가계부 요약 데이터(JSON):
 ${JSON.stringify(summary, null, 2)}
@@ -107,6 +100,8 @@ ${JSON.stringify(summary, null, 2)}
       parts: [{ text: m.content }],
     })),
   ];
+
+  let lastError: Error | null = null;
 
   for (const modelName of CANDIDATE_MODELS) {
     try {
@@ -122,57 +117,34 @@ ${JSON.stringify(summary, null, 2)}
       });
 
       if (!res.ok) {
-        if (res.status === 404) continue;
         const detail = await res.text();
-        throw new Error(`Gemini 채팅 실패 (${res.status}): ${detail.slice(0, 150)}`);
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(`Gemini API 키 인증 실패 (${res.status}): ${detail.slice(0, 150)}`);
+        }
+        lastError = new Error(`Gemini 채팅 ${modelName} 실패 (${res.status}): ${detail.slice(0, 120)}`);
+        continue;
       }
 
       const data = await res.json();
-      const text: string = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') || '';
+      const text: string = data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('').trim() || '';
+      if (!text) {
+        lastError = new Error(`Gemini 채팅 ${modelName} 응답이 비어 있습니다.`);
+        continue;
+      }
       return { reply: text };
     } catch (err: any) {
-      if (err.message && err.message.includes('404')) continue;
-      throw err;
+      if (err?.message?.includes('API 키 인증 실패')) {
+        throw err;
+      }
+      lastError = err instanceof Error ? err : new Error(String(err));
+      continue;
     }
   }
 
-  throw new Error('채팅 응답 생성에 실패했습니다.');
+  throw lastError || new Error('채팅 응답 생성에 실패했습니다.');
 }
 
-// Node.js 표준 Serverless Function 핸들러 (Vercel 기본값)
-export default async function handler(req: any, res: any) {
-  // Web Request (Edge 런타임 호환)
-  if (typeof req.json === 'function' || !(res && typeof res.status === 'function')) {
-    return handleWebRequest(req);
-  }
-
-  // Node.js IncomingMessage (일반 Vercel 런타임)
-  try {
-    const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY 환경변수가 설정되지 않았어요.' });
-    }
-
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    if (!body.summary) {
-      return res.status(400).json({ error: '가계부 요약 데이터가 필요합니다.' });
-    }
-
-    // 1) 추가 채팅 질문 요청인 경우
-    if (body.chatMessages && Array.isArray(body.chatMessages)) {
-      const chatResult = await callGeminiChat(body.summary, body.chatMessages, apiKey);
-      return res.status(200).json(chatResult);
-    }
-
-    // 2) 초기 종합 조언 요청인 경우
-    const result = await callGemini(body.summary, body.qa || [], apiKey);
-    return res.status(200).json(result);
-  } catch (err: any) {
-    return res.status(500).json({ error: err?.message || 'AI 분석 중 오류가 발생했습니다.' });
-  }
-}
-
-// Web Fetch API 표준 요청 처리
+// Web Fetch API 표준 요청 처리 (Vercel Serverless Function & Vite dev 미들웨어 공용)
 export async function POST(request: Request): Promise<Response> {
   return handleWebRequest(request);
 }

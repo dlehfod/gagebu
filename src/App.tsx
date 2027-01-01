@@ -1,17 +1,28 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { House, Landmark, MessageSquareText, ReceiptText, Settings as SettingsIcon } from 'lucide-react';
 import { storageService } from './lib/storage';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
+import { monthOf, shiftMonth, summarizeMonth, toViewExpense } from './lib/calc';
+import { downloadReport } from './lib/report';
 import { type Income, type Expense, type Asset, type Settings, type AssetAdjustment, type FixedExpense } from './types';
 import { Dashboard } from './components/Dashboard';
 import { HistoryList } from './components/HistoryList';
 import { AssetManager } from './components/AssetManager';
 import { SettingsModal } from './components/SettingsModal';
 import { Advice } from './components/Advice';
-import { ExpenseModal } from './components/ExpenseModal';
-import { IncomeModal } from './components/IncomeModal';
+import { EntrySheet, type EntryDraft, type EntryTarget } from './components/EntrySheet';
 import { Login } from './components/Login';
-import { supabase, isSupabaseConfigured } from './lib/supabase';
-import type { Session } from '@supabase/supabase-js';
-import { Home, ReceiptText, Landmark, Sparkles, Settings as SettingsIcon } from 'lucide-react';
+import type { Item } from './components/ui';
+
+const TABS = [
+  ['home', '홈', House],
+  ['history', '내역', ReceiptText],
+  ['assets', '자산', Landmark],
+  ['advice', '조언', MessageSquareText],
+  ['settings', '설정', SettingsIcon],
+] as const;
+type Tab = (typeof TABS)[number][0];
 
 export function App() {
   // 로그인 세션 (Supabase 사용 시 로그인해야 데이터 접근)
@@ -30,7 +41,7 @@ export function App() {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  const [activeTab, setActiveTab] = useState<'home' | 'history' | 'assets' | 'advice' | 'settings'>('home');
+  const [activeTab, setActiveTab] = useState<Tab>('home');
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -46,16 +57,14 @@ export function App() {
     return localStorage.getItem('app_default_asset_id') || '';
   });
 
-  const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
-  const [expenseDefaultCategory, setExpenseDefaultCategory] = useState<any>('food');
-  const [expenseDefaultDate, setExpenseDefaultDate] = useState<string | undefined>(undefined);
-  const [isIncomeModalOpen, setIsIncomeModalOpen] = useState(false);
-  const [incomeDefaultDate, setIncomeDefaultDate] = useState<string | undefined>(undefined);
-  const [isQuickActionOpen, setIsQuickActionOpen] = useState(false);
+  const [entry, setEntry] = useState<EntryTarget | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState('');
 
   // 이번 달 고정비 납부 상태 관리
   const now = new Date();
-  const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const currentMonthStr = monthOf(now);
+  const [month, setMonth] = useState(currentMonthStr);
   const [paidFixedIds, setPaidFixedIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(`app_paid_fixed_${currentMonthStr}`);
@@ -66,10 +75,21 @@ export function App() {
   });
 
 
+  // 저장 작업이 겹칠 때 옛 값으로 계산하지 않도록 최신 값을 따로 들고 있는다
+  const assetsRef = useRef<Asset[]>([]);
+  const paidRef = useRef<string[]>(paidFixedIds);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  const savePaid = (ids: string[]) => {
+    paidRef.current = ids;
+    setPaidFixedIds(ids);
+    localStorage.setItem(`app_paid_fixed_${currentMonthStr}`, JSON.stringify(ids));
+  };
+
   // 데이터 로드
   const loadData = async () => {
     try {
-      let [loadedIncomes, loadedExpenses, loadedAssets, loadedSettings, loadedAdjustments, loadedFixed] = await Promise.all([
+      const [loadedIncomes, loadedExpenses, loadedAssets, loadedSettings, loadedAdjustments, loadedFixed] = await Promise.all([
         storageService.getIncomes(),
         storageService.getExpenses(),
         storageService.getAssets(),
@@ -78,39 +98,28 @@ export function App() {
         storageService.getFixedExpenses(),
       ]);
 
-      // 11월 새출발: 10월분 데이터 자동 1회 정리 (클라우드 및 로컬)
-      const hasCleanedOct = localStorage.getItem('app_october_data_cleaned_2026_11');
-      if (!hasCleanedOct) {
-        await storageService.deleteOctober2026Data();
-        localStorage.setItem('app_october_data_cleaned_2026_11', 'true');
-        [loadedIncomes, loadedExpenses] = await Promise.all([
-          storageService.getIncomes(),
-          storageService.getExpenses(),
-        ]);
-      }
-
-      // 고정비 납부 상태 로컬 동기화
-      try {
-        const rawPaid = localStorage.getItem(`app_paid_fixed_${currentMonthStr}`);
-        if (rawPaid) {
-          const parsed = JSON.parse(rawPaid);
-          if (Array.isArray(parsed)) {
-            setPaidFixedIds(parsed.map(String));
-          }
-        }
-      } catch {
-        // ignore
-      }
-
       setAdjustments(loadedAdjustments);
       setFixedExpenses(loadedFixed);
       setIncomes(loadedIncomes);
       setExpenses(loadedExpenses);
+      assetsRef.current = loadedAssets;
       setAssets(loadedAssets);
       setSettings(loadedSettings);
     } catch (err) {
       console.error('Failed to load data', err);
+      setNotice('기록을 불러오지 못했어. 인터넷을 확인하고 새로고침해 줘.');
+    } finally {
+      setLoading(false);
     }
+  };
+
+  // 저장이 실패하면 조용히 넘어가지 않고 알려준다
+  const attempt = (job: () => Promise<void>) => {
+    queue.current = queue.current.then(job).catch(err => {
+      console.error(err);
+      setNotice('저장하지 못했어. 인터넷을 확인하고 다시 해 줘.');
+    });
+    return queue.current;
   };
 
   const sessionUserId = session?.user?.id;
@@ -128,13 +137,19 @@ export function App() {
     return currentAssets.find(a => a.type === 'asset');
   };
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   // 지출 추가
   const handleAddExpense = async (data: any) => {
     await storageService.addExpense(data);
 
     // [방식 1] 실제 지출(납부 완료)인 경우 기본 지출 통장에서 즉시 차감
     if (!data.is_pending) {
-      const targetAsset = getDefaultAsset(assets);
+      const targetAsset = getDefaultAsset(assetsRef.current);
       if (targetAsset) {
         await storageService.updateAsset(targetAsset.id, {
           amount: targetAsset.amount - data.amount,
@@ -149,7 +164,7 @@ export function App() {
     await storageService.addIncome(data);
 
     // [방식 1] 수입 추가 시 기본 지출 통장에 즉시 가산
-    const targetAsset = getDefaultAsset(assets);
+    const targetAsset = getDefaultAsset(assetsRef.current);
     if (targetAsset) {
       await storageService.updateAsset(targetAsset.id, {
         amount: targetAsset.amount + data.amount,
@@ -158,66 +173,43 @@ export function App() {
     await loadData();
   };
 
-  // 내역 수정
-  const handleUpdateItem = async (data: any) => {
-    const targetAsset = getDefaultAsset(assets);
+  // 통장 잔액을 delta만큼 바꾼다 (기본 통장이 없으면 아무것도 안 함)
+  const moveBalance = async (delta: number) => {
+    const target = getDefaultAsset(assetsRef.current);
+    if (!target || delta === 0) return;
+    await storageService.updateAsset(target.id, { amount: target.amount + delta });
+  };
+
+  // 내역 수정 (화면에서 안 고친 메모는 저장된 원본 그대로 둔다)
+  const handleUpdateItem = async (data: { id: string; isExpense: boolean } & EntryDraft) => {
     if (data.isExpense) {
-      const oldExp = expenses.find(e => e.id === data.id);
-      if (oldExp && targetAsset) {
-        const oldActual = oldExp.is_pending ? 0 : oldExp.amount;
-        const newActual = data.is_pending ? 0 : data.amount;
-        const delta = newActual - oldActual;
-        if (delta !== 0) {
-          await storageService.updateAsset(targetAsset.id, {
-            amount: targetAsset.amount - delta,
-          });
-        }
-      }
+      const old = expenses.find(e => e.id === data.id);
       await storageService.updateExpense(data.id, {
         amount: data.amount,
         date: data.date,
-        memo: data.memo,
+        memo: old && data.memo === (toViewExpense(old).memo ?? '') ? old.memo : data.memo,
         category: data.category,
         is_pending: data.is_pending,
       });
+      if (old) await moveBalance((old.is_pending ? 0 : old.amount) - (data.is_pending ? 0 : data.amount));
     } else {
-      const oldInc = incomes.find(i => i.id === data.id);
-      if (oldInc && targetAsset) {
-        const delta = data.amount - oldInc.amount;
-        if (delta !== 0) {
-          await storageService.updateAsset(targetAsset.id, {
-            amount: targetAsset.amount + delta,
-          });
-        }
-      }
-      await storageService.updateIncome(data.id, {
-        amount: data.amount,
-        date: data.date,
-        memo: data.memo,
-      });
+      const old = incomes.find(i => i.id === data.id);
+      await storageService.updateIncome(data.id, { amount: data.amount, date: data.date, memo: data.memo });
+      if (old) await moveBalance(data.amount - old.amount);
     }
     await loadData();
   };
 
   // 내역 삭제
   const handleDeleteItem = async (id: string, isExpense: boolean) => {
-    const targetAsset = getDefaultAsset(assets);
     if (isExpense) {
-      const exp = expenses.find(e => e.id === id);
-      if (exp && !exp.is_pending && targetAsset) {
-        await storageService.updateAsset(targetAsset.id, {
-          amount: targetAsset.amount + exp.amount,
-        });
-      }
+      const old = expenses.find(e => e.id === id);
       await storageService.deleteExpense(id);
+      if (old && !old.is_pending) await moveBalance(old.amount);
     } else {
-      const inc = incomes.find(i => i.id === id);
-      if (inc && targetAsset) {
-        await storageService.updateAsset(targetAsset.id, {
-          amount: targetAsset.amount - inc.amount,
-        });
-      }
+      const old = incomes.find(i => i.id === id);
       await storageService.deleteIncome(id);
+      if (old) await moveBalance(-old.amount);
     }
     await loadData();
   };
@@ -261,10 +253,10 @@ export function App() {
     const targetFixed = fixedExpenses.find(f => String(f.id) === strId);
 
     // 이미 납부 완료된 상태에서 금액을 수정하면 전재산 차액 자동 반영
-    if (targetFixed && updates.amount !== undefined && paidFixedIds.map(String).includes(strId)) {
+    if (targetFixed && updates.amount !== undefined && paidRef.current.includes(strId)) {
       const diff = updates.amount - targetFixed.amount;
       if (diff !== 0) {
-        const targetAsset = getDefaultAsset(assets);
+        const targetAsset = getDefaultAsset(assetsRef.current);
         if (targetAsset) {
           const nextAmount = targetAsset.amount - diff;
           setAssets(prev => prev.map(a => a.id === targetAsset.id ? { ...a, amount: nextAmount } : a));
@@ -285,9 +277,9 @@ export function App() {
     setFixedExpenses(prev => prev.filter(f => String(f.id) !== strId));
 
     // 2) 이미 낸 상태인 고정비를 삭제하는 경우, 차감되었던 금액을 전재산에 즉시 환원하고 납부목록에서 제외
-    if (paidFixedIds.map(String).includes(strId)) {
+    if (paidRef.current.includes(strId)) {
       const targetFixed = fixedExpenses.find(f => String(f.id) === strId);
-      const targetAsset = getDefaultAsset(assets);
+      const targetAsset = getDefaultAsset(assetsRef.current);
       if (targetFixed && targetAsset) {
         const nextAmount = targetAsset.amount + targetFixed.amount;
         setAssets(prev => prev.map(a => a.id === targetAsset.id ? { ...a, amount: nextAmount } : a));
@@ -295,9 +287,7 @@ export function App() {
           amount: nextAmount,
         });
       }
-      const nextPaid = paidFixedIds.map(String).filter(pId => pId !== strId);
-      setPaidFixedIds(nextPaid);
-      localStorage.setItem(`app_paid_fixed_${currentMonthStr}`, JSON.stringify(nextPaid));
+      savePaid(paidRef.current.filter(pId => pId !== strId));
     }
 
     // 3) 스토리지에서 삭제
@@ -309,42 +299,29 @@ export function App() {
     await loadData();
   };
 
-  // 고정비 체크/해제 ("냈다!" 처리 -> 전재산에서만 차감/복원)
+  // 고정비 체크/해제: 화면에 먼저 표시하고 통장 잔액을 맞춘다. 실패하면 체크를 되돌린다
   const handleToggleFixedPaid = async (id: string, willBePaid: boolean) => {
     const strId = String(id);
-    const targetFixed = fixedExpenses.find(f => String(f.id) === strId);
-    if (!targetFixed) return;
+    const target = fixedExpenses.find(f => String(f.id) === strId);
+    const before = paidRef.current;
+    if (!target || before.includes(strId) === willBePaid) return;
 
-    const targetAsset = getDefaultAsset(assets);
-    if (targetAsset) {
-      if (willBePaid) {
-        // 냈다: 전재산에서만 차감
-        await storageService.updateAsset(targetAsset.id, {
-          amount: targetAsset.amount - targetFixed.amount,
-        });
-      } else {
-        // 취소: 전재산 복원
-        await storageService.updateAsset(targetAsset.id, {
-          amount: targetAsset.amount + targetFixed.amount,
-        });
-      }
+    savePaid(willBePaid ? [...before, strId] : before.filter(pId => pId !== strId));
+    try {
+      await moveBalance(willBePaid ? -target.amount : target.amount);
+    } catch (err) {
+      savePaid(before);
+      throw err;
     }
-
-    const currentPaidStrings = paidFixedIds.map(String);
-    const nextPaid = willBePaid 
-      ? Array.from(new Set([...currentPaidStrings, strId]))
-      : currentPaidStrings.filter(pId => pId !== strId);
-    
-    setPaidFixedIds(nextPaid);
-    localStorage.setItem(`app_paid_fixed_${currentMonthStr}`, JSON.stringify(nextPaid));
     await loadData();
   };
 
   // 단순 전재산 직접 수정
   const handleDirectUpdateNetWorth = async (newAmount: number) => {
-    const targetAsset = getDefaultAsset(assets);
+    const targetAsset = getDefaultAsset(assetsRef.current);
     if (targetAsset) {
-      await storageService.updateAsset(targetAsset.id, { amount: newAmount });
+      // 통장이 여러 개거나 빚이 있어도 합계가 입력한 금액이 되게 차이만 반영
+      await storageService.updateAsset(targetAsset.id, { amount: targetAsset.amount + (newAmount - assetsRef.current.reduce((sum, a) => sum + (a.type === 'debt' ? -a.amount : a.amount), 0)) });
     } else {
       await storageService.addAsset({
         name: '내 전재산',
@@ -359,28 +336,12 @@ export function App() {
   const handleToggleExpensePending = async (id: string, is_pending: boolean) => {
     const exp = expenses.find(e => e.id === id);
     if (exp) {
-      const targetAsset = getDefaultAsset(assets);
-      if (targetAsset) {
-        if (exp.is_pending && !is_pending) {
-          // 납부 예정 -> 납부 완료: 통장 잔고 차감
-          await storageService.updateAsset(targetAsset.id, {
-            amount: targetAsset.amount - exp.amount,
-          });
-        } else if (!exp.is_pending && is_pending) {
-          // 납부 완료 -> 납부 예정으로 취소: 통장 잔고 환원
-          await storageService.updateAsset(targetAsset.id, {
-            amount: targetAsset.amount + exp.amount,
-          });
-        }
-      }
+      // 예정 → 냈음이면 통장에서 빼고, 반대면 돌려놓는다
+      if (Boolean(exp.is_pending) !== is_pending) await moveBalance(is_pending ? exp.amount : -exp.amount);
     }
     await storageService.updateExpense(id, { is_pending });
     await loadData();
   };
-
-  // 상단 헤더 오늘 날짜
-  const daysOfWeek = ['일', '월', '화', '수', '목', '금', '토'];
-  const todayHeaderLabel = `${now.getMonth() + 1}월 ${now.getDate()}일 ${daysOfWeek[now.getDay()]}요일`;
 
   // 전체 순자산 계산 (자산 탭 및 홈 화면 동기화)
   const totalAssets = assets
@@ -407,249 +368,169 @@ export function App() {
     currentNetWorth = latestAdjustment.actual_net_worth + (incomeSince - expenseSince);
   }
 
+  // ───────── 화면에 쓰는 값 (군것질 → 식비 등은 여기서만 바꾸고 원본은 그대로) ─────────
+  const viewExpenses = useMemo(() => expenses.map(toViewExpense), [expenses]);
+  const isCurrentMonth = month === currentMonthStr;
+  const paidIds = useMemo(() => {
+    if (isCurrentMonth) return paidFixedIds;
+    try {
+      const raw = localStorage.getItem(`app_paid_fixed_${month}`);
+      return raw ? (JSON.parse(raw) as unknown[]).map(String) : null;
+    } catch {
+      return null;
+    }
+  }, [month, isCurrentMonth, paidFixedIds]);
+  const summary = useMemo(
+    () => summarizeMonth(month, incomes, viewExpenses, fixedExpenses, paidIds),
+    [month, incomes, viewExpenses, fixedExpenses, paidIds],
+  );
+
+  // 폰 상단 바 색을 화면 맨 위 색과 맞춘다
+  const onHome = activeTab === 'home';
+  const inRed = summary.net < 0;
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', onHome ? (inRed ? '#C4122F' : '#14161A') : '#FFFFFF');
+  }, [onHome, inRed]);
+
+  const go = (tab: Tab) => {
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  };
+
+  const monthProps = {
+    month,
+    isCurrentMonth,
+    onMoveMonth: (by: number) => setMonth(m => shiftMonth(m, by)),
+    onResetMonth: () => setMonth(currentMonthStr),
+    summary,
+  };
+
   if (!authChecked) {
-    return <div className="min-h-screen bg-[#F8F9FA]" />;
+    return <div className="min-h-dvh bg-ink" />;
   }
   if (isSupabaseConfigured && !session) {
     return <Login />;
   }
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-[#191F28] font-sans flex justify-center selection:bg-emerald-400 selection:text-white">
-      {/* PC: 최대 1000px 가운데 정렬 / 모바일: 전체 폭 */}
-      <div className="w-full max-w-[1000px] min-h-screen flex flex-col bg-[#F8F9FA] px-5 md:px-8 pt-6 md:pt-10 relative">
-        
-        {/* 상단 헤더 (PC에서는 프리미엄 캡슐형 세그먼트 탭 포함) */}
-        <header className="flex items-center justify-between pb-6 md:pb-8">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 md:w-9 md:h-9 shrink-0 rounded-2xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-lg md:text-xl shadow-xs select-none hover:rotate-12 transition-transform cursor-default" title="가계부 마스코트 토끼">
-              🐰
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 md:gap-2 min-w-0">
-              <h1 className="text-base md:text-lg font-bold tracking-tight text-slate-900">
-                이도영 43세(빠른) 미혼
-              </h1>
-              <span className="text-[11px] md:text-xs text-slate-600 bg-white border border-slate-200/80 px-2.5 py-0.5 rounded-full font-medium shadow-xs shrink-0">
-                {todayHeaderLabel}
-              </span>
-            </div>
-          </div>
-
-          <div className="hidden md:flex items-center gap-2 bg-white border border-slate-200/70 p-1 rounded-full shadow-xs">
-            <nav className="flex items-center gap-0.5">
-              {([
-                ['home', '홈'],
-                ['history', '내역'],
-                ['assets', '자산'],
-                ['advice', '조언'],
-                ['settings', '설정'],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setActiveTab(key)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-all ${
-                    activeTab === key
-                      ? 'bg-slate-900 text-white font-semibold shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
-            <div className="w-[1px] h-3.5 bg-slate-200 mx-0.5" />
+    <div className="mx-auto flex min-h-dvh w-full max-w-[1040px] flex-col px-5 md:px-8">
+      <header
+        className={`-mx-5 flex items-center justify-between gap-6 px-5 pt-[env(safe-area-inset-top)] transition-colors duration-300 md:mx-0 md:mb-8 md:border-b md:border-line md:bg-white md:px-0 md:text-ink ${
+          onHome ? (inRed ? 'bg-loss text-white' : 'bg-ink text-white') : ''
+        }`}
+      >
+        <h1 className="flex h-14 items-center text-base font-bold tracking-[-0.01em] md:h-16">이도영 43세(빠른) 미혼</h1>
+        <nav className="hidden md:flex" aria-label="화면 이동">
+          {TABS.map(([key, label]) => (
             <button
-              onClick={() => setIsQuickActionOpen(true)}
-              className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-[#10B981] hover:bg-[#059669] text-white transition shadow-xs"
+              key={key}
+              type="button"
+              aria-current={activeTab === key ? 'page' : undefined}
+              onClick={() => go(key)}
+              className={`-mb-px h-16 border-b-2 px-4 text-base transition-colors duration-150 ${
+                activeTab === key ? 'border-ink font-bold' : 'border-transparent font-medium text-sub hover:text-ink'
+              }`}
             >
-              + 입력
+              {label}
             </button>
-          </div>
+          ))}
+        </nav>
+      </header>
 
-          <button
-            onClick={() => setActiveTab('settings')}
-            className="md:hidden p-2 rounded-full text-slate-600 hover:text-slate-900 bg-white border border-slate-200/70 shadow-xs transition"
-            title="설정"
-          >
-            <SettingsIcon size={17} />
-          </button>
-        </header>
-
-        {/* 메인 탭 컨텐츠 */}
-        <main className={`flex-1 ${activeTab === 'home' ? '' : 'w-full max-w-xl mx-auto'}`}>
-          {activeTab === 'home' && (
-            <Dashboard
-              incomes={incomes}
-              expenses={expenses}
-              assets={assets}
-              settings={settings}
-              fixedExpenses={fixedExpenses}
-              paidFixedIds={paidFixedIds}
-              onToggleFixedPaid={handleToggleFixedPaid}
-              onAddFixedExpense={handleAddFixedExpense}
-              onUpdateFixedExpense={handleUpdateFixedExpense}
-              onDeleteFixedExpense={handleDeleteFixedExpense}
-              onDirectUpdateNetWorth={handleDirectUpdateNetWorth}
-              onOpenExpense={(cat?: any, targetDate?: string) => {
-                setExpenseDefaultCategory(cat || 'food');
-                setExpenseDefaultDate(targetDate);
-                setIsExpenseModalOpen(true);
-              }}
-              onOpenIncome={(targetDate?: string) => {
-                setIncomeDefaultDate(targetDate);
-                setIsIncomeModalOpen(true);
-              }}
-              onNavigateHistory={() => setActiveTab('history')}
-              onUpdateItem={handleUpdateItem}
-              onDeleteItem={handleDeleteItem}
-              onUpdateSettings={handleSaveSettings}
-            />
-          )}
-
-          {activeTab === 'history' && (
-            <HistoryList
-              incomes={incomes}
-              expenses={expenses}
-              onUpdateItem={handleUpdateItem}
-              onDeleteItem={handleDeleteItem}
-              onToggleExpensePending={handleToggleExpensePending}
-              onOpenExpense={(cat?: any, targetDate?: string) => {
-                setExpenseDefaultCategory(cat || 'food');
-                setExpenseDefaultDate(targetDate);
-                setIsExpenseModalOpen(true);
-              }}
-              onOpenIncome={(targetDate?: string) => {
-                setIncomeDefaultDate(targetDate);
-                setIsIncomeModalOpen(true);
-              }}
-            />
-          )}
-
-          {activeTab === 'assets' && (
-            <AssetManager
-              assets={assets}
-              defaultAssetId={defaultAssetId}
-              systemNetWorth={currentNetWorth}
-              onAddAsset={handleAddAsset}
-              onUpdateAsset={handleUpdateAsset}
-              onDeleteAsset={handleDeleteAsset}
-              onSetDefaultAsset={handleSetDefaultAsset}
-            />
-          )}
-
-          {activeTab === 'advice' && (
-            <Advice
-              incomes={incomes}
-              expenses={expenses}
-              settings={settings}
-              fixedExpenses={fixedExpenses}
-              paidFixedIds={paidFixedIds}
-            />
-          )}
-
-          {activeTab === 'settings' && (
-            <SettingsModal
-              settings={settings}
-              onSave={handleSaveSettings}
-              onRefreshData={loadData}
-            />
-          )}
-
-          {activeTab === 'settings' && supabase && (
-            <div className="flex justify-center pt-2 pb-28">
-              <button
-                type="button"
-                onClick={() => supabase?.auth.signOut()}
-                className="text-xs font-semibold text-slate-400 hover:text-slate-600 underline underline-offset-4"
-              >
-                로그아웃
-              </button>
-            </div>
-          )}
-        </main>
-
-        {/* 퀵 액션 (+ 입력) */}
-        {isQuickActionOpen && (
-          <div 
-            className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs flex items-end md:items-center justify-center pb-24 md:pb-0"
-            onClick={() => setIsQuickActionOpen(false)}
-          >
-            <div 
-              className="bg-white border border-slate-100 p-4 rounded-3xl w-72 space-y-2.5 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-xs font-semibold text-slate-500 text-center pb-1">
-                빠른 기록
-              </div>
-              <button
-                onClick={() => {
-                  setIsQuickActionOpen(false);
-                  setIsExpenseModalOpen(true);
-                }}
-                className="w-full h-11 bg-[#10B981] hover:bg-[#059669] text-white font-bold rounded-2xl text-xs md:text-sm transition shadow-sm"
-              >
-                + 지출 기록하기
-              </button>
-              <button
-                onClick={() => {
-                  setIsQuickActionOpen(false);
-                  setIsIncomeModalOpen(true);
-                }}
-                className="w-full h-11 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/60 font-semibold rounded-2xl text-xs md:text-sm transition"
-              >
-                + 수입 기록하기
-              </button>
-            </div>
-          </div>
+      <main className="flex-1">
+        {activeTab === 'home' && (
+          <Dashboard
+            {...monthProps}
+            loading={loading}
+            incomes={incomes}
+            expenses={viewExpenses}
+            netWorth={currentNetWorth}
+            settings={settings}
+            fixedExpenses={fixedExpenses}
+            paidFixedIds={paidFixedIds}
+            onEntry={setEntry}
+            onToggleFixedPaid={(id, paid) => attempt(() => handleToggleFixedPaid(id, paid))}
+            onAddFixedExpense={item => attempt(() => handleAddFixedExpense(item))}
+            onUpdateFixedExpense={(id, updates) => attempt(() => handleUpdateFixedExpense(id, updates))}
+            onDeleteFixedExpense={id => attempt(() => handleDeleteFixedExpense(id))}
+            onUpdateNetWorth={amount => attempt(() => handleDirectUpdateNetWorth(amount))}
+          />
         )}
 
-        {/* 모바일 하단 네비게이션 (PC에서는 상단 탭 사용) */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-xl border-t border-slate-200/70 shadow-lg">
-          <div className="w-full flex items-center justify-around py-2 px-3">
-            {([
-              ['home', '홈', Home],
-              ['history', '내역', ReceiptText],
-              ['assets', '자산', Landmark],
-              ['advice', '조언', Sparkles],
-              ['settings', '설정', SettingsIcon],
-            ] as const).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                onClick={() => setActiveTab(key)}
-                className={`flex flex-col items-center gap-1 w-14 transition ${
-                  activeTab === key ? 'text-[#10B981] font-bold' : 'text-slate-400 hover:text-slate-600'
-                }`}
-              >
-                <Icon size={19} />
-                <span className="text-[10px] font-medium">{label}</span>
-              </button>
-            ))}
-          </div>
-        </nav>
+        {activeTab === 'history' && (
+          <HistoryList
+            {...monthProps}
+            incomes={incomes}
+            expenses={viewExpenses}
+            onEntry={setEntry}
+            onToggleExpensePending={(id, pending) => attempt(() => handleToggleExpensePending(id, pending))}
+          />
+        )}
 
-        {/* 지출 모달 */}
-        <ExpenseModal
-          isOpen={isExpenseModalOpen}
-          onClose={() => {
-            setIsExpenseModalOpen(false);
-            setExpenseDefaultDate(undefined);
-          }}
-          onSubmit={handleAddExpense}
-          defaultCategory={expenseDefaultCategory}
-          defaultDate={expenseDefaultDate}
-        />
+        {activeTab === 'assets' && (
+          <AssetManager
+            assets={assets}
+            defaultAssetId={defaultAssetId}
+            netWorth={currentNetWorth}
+            onAddAsset={asset => attempt(() => handleAddAsset(asset))}
+            onUpdateAsset={(id, updates) => attempt(() => handleUpdateAsset(id, updates))}
+            onDeleteAsset={id => attempt(() => handleDeleteAsset(id))}
+            onSetDefaultAsset={handleSetDefaultAsset}
+          />
+        )}
 
-        {/* 수입 모달 */}
-        <IncomeModal
-          isOpen={isIncomeModalOpen}
-          onClose={() => {
-            setIsIncomeModalOpen(false);
-            setIncomeDefaultDate(undefined);
-          }}
-          onSubmit={handleAddIncome}
-          defaultDate={incomeDefaultDate}
-        />
-      </div>
+        {activeTab === 'advice' && (
+          <Advice
+            incomes={incomes}
+            expenses={viewExpenses}
+            settings={settings}
+            fixedExpenses={fixedExpenses}
+            paidFixedIds={paidFixedIds}
+            onDownload={() => downloadReport({ incomes, expenses: viewExpenses, assets, fixedExpenses, paidFixedIds, settings })}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsModal
+            settings={settings}
+            onSave={updated => attempt(() => handleSaveSettings(updated))}
+            onSignOut={supabase ? () => supabase?.auth.signOut() : undefined}
+          />
+        )}
+      </main>
+
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="화면 이동">
+        <div className="grid grid-cols-5">
+          {TABS.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              type="button"
+              aria-current={activeTab === key ? 'page' : undefined}
+              onClick={() => go(key)}
+              className={`flex h-[60px] flex-col items-center justify-center gap-1 text-xs transition-colors duration-150 ${activeTab === key ? 'font-bold text-ink' : 'font-medium text-sub'}`}
+            >
+              <Icon size={22} strokeWidth={activeTab === key ? 2.4 : 1.8} aria-hidden />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <EntrySheet
+        target={entry}
+        onClose={() => setEntry(null)}
+        onAdd={(kind, { category, is_pending, ...base }: EntryDraft) =>
+          attempt(() => (kind === 'expense' ? handleAddExpense({ ...base, memo: base.memo || undefined, category, is_pending }) : handleAddIncome({ ...base, memo: base.memo || undefined })))
+        }
+        onUpdate={(item: Item, draft) => attempt(() => handleUpdateItem({ id: item.id, isExpense: item.isExpense, ...draft }))}
+        onDelete={item => attempt(() => handleDeleteItem(item.id, item.isExpense))}
+      />
+
+      {notice && (
+        <p role="alert" className="fixed inset-x-5 bottom-20 z-40 mx-auto max-w-sm rounded-xl bg-loss px-4 py-3 text-center text-sm font-semibold text-white md:bottom-8">
+          {notice}
+        </p>
+      )}
     </div>
   );
 }

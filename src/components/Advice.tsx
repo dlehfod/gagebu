@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { type Income, type Expense, type Settings, type FixedExpense, CATEGORIES } from '../types';
-import { Sparkles, Loader2, RefreshCw, Send, MessageCircle, Bot, User, CheckCircle2 } from 'lucide-react';
+import { ArrowUp, Download } from 'lucide-react';
+import { plain } from '../lib/calc';
+import { Section } from './ui';
 
 interface AdviceProps {
   incomes: Income[];
@@ -8,6 +10,7 @@ interface AdviceProps {
   settings: Settings;
   fixedExpenses: FixedExpense[];
   paidFixedIds: string[];
+  onDownload?: () => void;
 }
 
 interface ChatMessage {
@@ -15,7 +18,7 @@ interface ChatMessage {
   content: string;
 }
 
-const won = (n: number) => `${Math.round(n).toLocaleString()}원`;
+const won = (n: number) => `${plain(n)}원`;
 const sum = (arr: { amount: number }[]) => arr.reduce((s, x) => s + x.amount, 0);
 
 // 로컬 규칙 기반 종합 조언 생성 함수 (API 실패 시 또는 기본 단일 텍스트 조언용)
@@ -44,7 +47,7 @@ const generateSingleAdviceText = ({ incomes, expenses, settings, fixedExpenses, 
   const net = revenue - totalExpense;
 
   if (monthExp.length === 0 && revenue === 0) {
-    return `📝 아직 이번 달 가계부 기록이 등록되지 않았어요.\n\n수입이나 지출을 몇 개 기록해 주시면, 대표님의 평소 소비 습관과 수입 흐름을 꼼꼼히 분석해서 꼭 맞는 재정 조언을 들려드릴게요.`;
+    return `아직 이번 달 가계부 기록이 등록되지 않았어요.\n\n수입이나 지출을 몇 개 기록해 주시면, 대표님의 평소 소비 습관과 수입 흐름을 꼼꼼히 분석해서 꼭 맞는 재정 조언을 들려드릴게요.`;
   }
 
   const paragraphs: string[] = [];
@@ -92,14 +95,13 @@ const generateSingleAdviceText = ({ incomes, expenses, settings, fixedExpenses, 
 
   // 3. 수입 및 순익과 목표 연계
   if (revenue > 0) {
-    const rate = Math.round((net / revenue) * 100);
     if (net < 0) {
       paragraphs.push(
-        `이번 달 들어온 수입은 +${won(revenue)}인데 반해, 고정비와 사업비를 포함한 총지출이 -${won(totalExpense)}로 ${won(Math.abs(net))} 적자 상태예요. 고정 지출이나 툴 구독료 등을 한 번 점검해 보시고, 타로 상담 예약이나 사주 웹 유입을 조금 더 끌어올려 마진을 플러스로 돌려놓는 전략이 필요해 보여요.`
+        `이번 달은 쓴 돈이 번 돈보다 ${won(Math.abs(net))} 많아서 순수입이 마이너스예요. 고정 지출이나 툴 구독료를 한 번 점검해 보시고, 타로 상담 예약이나 사주 웹 유입을 조금 더 끌어올려 플러스로 돌려놓는 게 먼저예요.`
       );
     } else {
       paragraphs.push(
-        `이번 달 사주 웹과 타로 상담 등으로 총 +${won(revenue)}의 수입을 만드셨고, 모든 지출을 다 빼고도 순수하게 +${won(net)}을 남기셨어요 (순이익률 ${rate}%). 수익과 지출 밸런스가 아주 건강하게 유지되고 있습니다.`
+        `이번 달은 사업비, 고정비, 생활비를 모두 빼고도 순수입 ${won(net)}이 남았어요.`
       );
     }
   }
@@ -186,8 +188,8 @@ const buildSummary = ({ incomes, expenses, settings, fixedExpenses, paidFixedIds
 
 export const Advice: React.FC<AdviceProps> = props => {
   const [adviceText, setAdviceText] = useState<string | null>(null);
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
@@ -196,16 +198,16 @@ export const Advice: React.FC<AdviceProps> = props => {
 
   // 채팅이 추가되면 스크롤 아래로 이동
   useEffect(() => {
-    if (isChatOpen) {
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (chatMessages.length > 0) {
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [chatMessages, isChatOpen]);
+  }, [chatMessages]);
 
   // 처음 조언 요청
   const handleRequestAdvice = async () => {
     setLoading(true);
+    setFallbackReason(null);
     setChatMessages([]);
-    setIsChatOpen(false);
 
     const summary = buildSummary(props);
 
@@ -222,14 +224,15 @@ export const Advice: React.FC<AdviceProps> = props => {
         setAdviceText(json.adviceText);
       } else if (res.ok && json?.advice && Array.isArray(json.advice)) {
         const formatted = json.advice
-          .map((a: any) => `${a.emoji || '📌'} ${a.title}\n${a.body}`)
+          .map((a: any) => `${a.title}\n${a.body}`)
           .join('\n\n');
         setAdviceText(formatted);
       } else {
-        throw new Error('AI 응답 파싱 실패');
+        throw new Error(json?.error || `AI 서버 응답 오류 (${res.status})`);
       }
-    } catch {
-      // 실패 시 규칙 기반의 단일 네모 텍스트로 즉시 대체
+    } catch (err: any) {
+      // 실패 시 규칙 기반의 단일 네모 텍스트로 대체하고 실패 원인 기록
+      setFallbackReason(err?.message || 'AI 연결 실패');
       setAdviceText(generateSingleAdviceText(props));
     } finally {
       setLoading(false);
@@ -262,15 +265,14 @@ export const Advice: React.FC<AdviceProps> = props => {
       if (res.ok && json?.reply) {
         setChatMessages([...newMessages, { role: 'assistant', content: json.reply }]);
       } else {
-        throw new Error('채팅 응답 없음');
+        throw new Error(json?.error || `AI 서버 응답 오류 (${res.status})`);
       }
-    } catch {
-      // 로컬 fallback 답변
+    } catch (err: any) {
       setChatMessages([
         ...newMessages,
         {
           role: 'assistant',
-          content: `현재 가계부 기준으로 말씀드리면, 이번 달 생활비는 한도 내에서 잘 관리되고 있어요. 특히 배달 및 간식 지출을 하루 1만~2만 원 선으로만 방어하셔도 큰 무리 없이 목표를 달성하실 수 있습니다! 더 궁금한 부분이 있으시면 언제든 말씀해 주세요.`,
+          content: `AI 서버와 연결하지 못해 답변을 생성하지 못했어요.\n(원인: ${err?.message || '네트워크 또는 API 설정 오류'})\n잠시 후 다시 시도해 주세요.`,
         },
       ]);
     } finally {
@@ -279,197 +281,76 @@ export const Advice: React.FC<AdviceProps> = props => {
   };
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* 상단 배너 카드 */}
-      <section className="bg-gradient-to-br from-emerald-600 via-emerald-700 to-teal-800 text-white rounded-3xl p-6 shadow-xl shadow-emerald-900/10">
-        <div className="flex items-center gap-2 text-emerald-100 text-xs font-medium">
-          <Sparkles size={16} />
-          <span>가계부 맞춤 조언</span>
-        </div>
-        <p className="mt-2 text-sm text-emerald-50 leading-relaxed">
-          이번 달 수입, 생활비, 고정비를 종합 분석하여 꼭 필요한 실천 팁을 한눈에 정리해 드립니다.
-        </p>
-
-        <button
-          onClick={handleRequestAdvice}
-          disabled={loading}
-          className="mt-4 w-full h-12 rounded-2xl bg-white text-emerald-700 font-extrabold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-70 shadow-sm"
-        >
-          {loading ? (
-            <>
-              <Loader2 size={18} className="animate-spin text-emerald-600" />
-              <span>가계부 분석 중...</span>
-            </>
-          ) : adviceText ? (
-            <>
-              <RefreshCw size={16} />
-              <span>다시 조언받기</span>
-            </>
-          ) : (
-            <>
-              <Sparkles size={16} />
-              <span>조언받기</span>
-            </>
-          )}
+    <div className="mx-auto max-w-xl space-y-11 pb-28 pt-4 md:pb-16 md:pt-0">
+      <Section title="이번 달 조언">
+        <p className="pt-4 text-base">이번 달 기록을 AI가 읽고, 어디를 줄이고 어디에 집중할지 짧게 적어 줘.</p>
+        <button type="button" onClick={handleRequestAdvice} disabled={loading} className="btn-ink mt-4 w-full">
+          {loading ? '기록 읽는 중' : adviceText ? '다시 받기' : '조언 받기'}
         </button>
-      </section>
 
-      {/* ⭐ 사용자의 핵심 요구: 처음 조언은 딱 '한 네모' 안에만 띄어쓰기 잘해서 표시 ⭐ */}
-      {adviceText && !loading && (
-        <div className="space-y-4">
-          <section className="bg-white rounded-3xl p-6 border border-slate-300/80 shadow-sm">
-            <div className="flex items-center gap-2 pb-3.5 mb-4 border-b border-slate-100">
-              <span className="text-xl">💡</span>
-              <h3 className="text-base font-extrabold text-slate-900">
-                이번 달 가계부 종합 조언
-              </h3>
-            </div>
+        {loading && (
+          <div className="mt-6 space-y-2.5" aria-hidden>
+            {['w-full', 'w-11/12', 'w-full', 'w-3/5'].map((w, n) => (
+              <div key={n} className={`h-4 animate-pulse rounded bg-wash ${w}`} />
+            ))}
+          </div>
+        )}
 
-            {/* 넉넉한 띄어쓰기와 깔끔한 줄바꿈의 단일 텍스트 본문 */}
-            <div className="text-[13px] md:text-sm text-slate-700 leading-relaxed whitespace-pre-line space-y-4 font-normal">
-              {adviceText}
-            </div>
-
-            <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
-              <span className="flex items-center gap-1 text-emerald-600 font-semibold">
-                <CheckCircle2 size={14} />
-                <span>분석 완료</span>
-              </span>
-              <span>재무 코칭 가이드</span>
-            </div>
-          </section>
-
-          {/* ⭐ 사용자의 두번째 요구: "추가로 질문하겠습니까? 하면 채팅하도록 해줘" ⭐ */}
-          <section className="bg-white rounded-3xl border border-slate-300/80 shadow-sm overflow-hidden">
-            {!isChatOpen ? (
-              <div className="p-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
-                    <MessageCircle size={18} />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-900">
-                      추가로 질문하시겠어요?
-                    </h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      식비 절약법, 이번 달 저축 가능액 등 무엇이든 편하게 물어보세요.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setIsChatOpen(true)}
-                  className="w-full sm:w-auto px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold rounded-xl transition shadow-xs flex items-center justify-center gap-1.5 shrink-0"
-                >
-                  <MessageCircle size={15} />
-                  <span>질문 채팅하기</span>
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col h-[420px]">
-                {/* 채팅창 헤더 */}
-                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200/70 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-full bg-emerald-600 flex items-center justify-center text-white text-xs font-bold">
-                      <Bot size={15} />
-                    </div>
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 block">AI 재무 코치와 1:1 대화</span>
-                      <span className="text-[10px] text-emerald-600 font-medium">가계부 데이터를 바탕으로 답변해요</span>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setIsChatOpen(false)}
-                    className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1 rounded-lg transition"
-                  >
-                    접기
-                  </button>
-                </div>
-
-                {/* 메시지 영역 */}
-                <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-[#F8F9FA]/60">
-                  {/* 기본 웰컴 메시지 */}
-                  <div className="flex items-start gap-2 max-w-[85%]">
-                    <div className="w-6 h-6 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0 mt-0.5">
-                      <Bot size={13} />
-                    </div>
-                    <div className="p-3 rounded-2xl rounded-tl-xs bg-white border border-slate-200 text-xs text-slate-800 shadow-2xs leading-relaxed whitespace-pre-line">
-                      대표님, 가계부 조언에 대해 더 궁금한 점이 있으신가요?
-                      {"\n\n"}예: "배달비를 줄이려면 어떻게 할까?", "이번 달 얼마까지 저축할 수 있어?" 등 자유롭게 물어보세요!
-                    </div>
-                  </div>
-
-                  {/* 채팅 히스토리 */}
-                  {chatMessages.map((msg, index) => (
-                    <div
-                      key={index}
-                      className={`flex items-start gap-2 ${
-                        msg.role === 'user' ? 'justify-end' : 'justify-start max-w-[85%]'
-                      }`}
-                    >
-                      {msg.role === 'assistant' && (
-                        <div className="w-6 h-6 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0 mt-0.5">
-                          <Bot size={13} />
-                        </div>
-                      )}
-
-                      <div
-                        className={`p-3 rounded-2xl text-xs leading-relaxed whitespace-pre-line shadow-2xs ${
-                          msg.role === 'user'
-                            ? 'bg-emerald-600 text-white rounded-tr-xs font-medium max-w-[80%]'
-                            : 'bg-white border border-slate-200 text-slate-800 rounded-tl-xs'
-                        }`}
-                      >
-                        {msg.content}
-                      </div>
-
-                      {msg.role === 'user' && (
-                        <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-slate-600 shrink-0 mt-0.5">
-                          <User size={13} />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-
-                  {chatLoading && (
-                    <div className="flex items-center gap-2 text-xs text-slate-400 py-1 pl-8">
-                      <Loader2 size={13} className="animate-spin text-emerald-600" />
-                      <span>답변을 작성하고 있어요...</span>
-                    </div>
-                  )}
-
-                  <div ref={chatBottomRef} />
-                </div>
-
-                {/* 입력 폼 */}
-                <form
-                  onSubmit={e => {
-                    e.preventDefault();
-                    handleSendMessage();
-                  }}
-                  className="p-3 bg-white border-t border-slate-200/80 flex items-center gap-2"
-                >
-                  <input
-                    type="text"
-                    value={inputText}
-                    onChange={e => setInputText(e.target.value)}
-                    placeholder="추가 질문을 입력하세요..."
-                    className="flex-1 h-10 px-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-emerald-500 transition"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!inputText.trim() || chatLoading}
-                    className="h-10 px-3.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 disabled:opacity-40 text-white rounded-xl transition flex items-center justify-center shrink-0"
-                  >
-                    <Send size={15} />
-                  </button>
-                </form>
-              </div>
+        {adviceText && !loading && (
+          <>
+            {fallbackReason && (
+              <p className="mt-6 rounded-xl bg-loss-wash px-4 py-3 text-sm text-loss" role="status">
+                AI에 연결하지 못해서, 아래는 앱이 숫자만 보고 만든 기본 요약이야. 잠시 뒤 다시 받아 봐.
+                <span className="mt-1 block break-all text-xs">{fallbackReason}</span>
+              </p>
             )}
-          </section>
-        </div>
+            <div className="mt-6 whitespace-pre-line text-base leading-7">{adviceText}</div>
+          </>
+        )}
+      </Section>
+
+      {adviceText && !loading && (
+        <Section title="더 물어보기">
+          <div className="space-y-3 pt-4" aria-live="polite">
+            {chatMessages.map((msg, n) => (
+              <p
+                key={n}
+                className={`w-fit max-w-[88%] whitespace-pre-line rounded-2xl px-4 py-2.5 text-base ${msg.role === 'user' ? 'ml-auto bg-ink text-white' : 'bg-wash'}`}
+              >
+                {msg.content}
+              </p>
+            ))}
+            {chatLoading && <p className="w-fit animate-pulse rounded-2xl bg-wash px-4 py-2.5 text-base text-sub">답 쓰는 중</p>}
+            <div ref={chatBottomRef} />
+          </div>
+          <form
+            className="mt-3 flex gap-2"
+            onSubmit={e => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+          >
+            <input
+              type="text"
+              value={inputText}
+              onChange={e => setInputText(e.target.value)}
+              aria-label="질문"
+              placeholder="이번 달 뭐부터 줄일까?"
+              className="field"
+            />
+            <button type="submit" disabled={!inputText.trim() || chatLoading} aria-label="보내기" className="btn-ink shrink-0 px-3.5">
+              <ArrowUp size={20} />
+            </button>
+          </form>
+        </Section>
       )}
+
+      <Section title="다른 AI에게 보여 주기">
+        <p className="pt-4 text-base">목표, 통장, 고정비, 전체 기록을 글 파일 하나로 저장해. 분석하려면 필요해서 들어온 돈도 그대로 들어가.</p>
+        <button type="button" onClick={props.onDownload} className="btn-line mt-4 w-full">
+          <Download size={18} /> 전체 기록 파일로 받기
+        </button>
+      </Section>
     </div>
   );
 };

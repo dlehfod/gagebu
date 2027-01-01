@@ -1,571 +1,231 @@
-import React, { useState } from 'react';
-import { type Expense, type Income, CATEGORIES } from '../types';
-import { EditModal } from './EditModal';
-import { PieChart, X, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Plus, Minus } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { X } from 'lucide-react';
+import { CATEGORIES, getLocalDateString, type Expense, type ExpenseCategory, type Income } from '../types';
+import { dayLabel, daysInMonth, inMan, monthNumber, netByDate, plain, signed, won, type MonthSummary } from '../lib/calc';
+import { ItemRow, MonthNav, type Item } from './ui';
+import type { EntryTarget } from './EntrySheet';
 
 interface HistoryListProps {
+  month: string;
+  isCurrentMonth: boolean;
+  onMoveMonth: (by: number) => void;
+  onResetMonth: () => void;
+  summary: MonthSummary;
   incomes: Income[];
   expenses: Expense[];
-  onUpdateItem: (data: { id: string; amount: number; date: string; memo?: string; category?: any; isExpense: boolean; is_pending?: boolean }) => void;
-  onDeleteItem: (id: string, isExpense: boolean) => void;
-  onToggleExpensePending?: (id: string, is_pending: boolean) => void;
-  onOpenExpense?: (category?: any, date?: string) => void;
-  onOpenIncome?: (date?: string) => void;
+  onEntry: (target: EntryTarget) => void;
+  onToggleExpensePending: (id: string, is_pending: boolean) => void;
 }
 
-export const HistoryList: React.FC<HistoryListProps> = ({
+type Filter = 'all' | 'income' | ExpenseCategory;
+const FILTERS: Filter[] = ['all', 'income', 'food', 'entertainment', 'shopping', 'business', 'fixed'];
+const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'income' ? '수입' : CATEGORIES[f].label);
+
+export const HistoryList = ({
+  month,
+  isCurrentMonth,
+  onMoveMonth,
+  onResetMonth,
+  summary,
   incomes,
   expenses,
-  onUpdateItem,
-  onDeleteItem,
+  onEntry,
   onToggleExpensePending,
-  onOpenExpense,
-  onOpenIncome,
-}) => {
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
-  const [filterType, setFilterType] = useState<'all' | 'expense' | 'income'>('all');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [isCategoryBreakdownOpen, setIsCategoryBreakdownOpen] = useState(true);
+}: HistoryListProps) => {
+  const [filter, setFilter] = useState<Filter>('all');
+  const [day, setDay] = useState<string | null>(null);
+  const [allTime, setAllTime] = useState(false);
 
-  // 이번 달 기준 계산
-  const now = new Date();
-  const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  
-  // 현재 선택된 년-월 (기본값: 이번 달)
-  const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
-  const [isAllTime, setIsAllTime] = useState(false); // 전체 기간 보기 모드
+  const today = getLocalDateString();
+  const daily = useMemo(() => netByDate(incomes, expenses), [incomes, expenses]);
 
-  // 월 이동 핸들러
-  const handlePrevMonth = () => {
-    const [y, m] = selectedMonth.split('-').map(Number);
-    const prevDate = new Date(y, m - 2, 1);
-    setSelectedMonth(`${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`);
-    setSelectedCategory(null);
-  };
+  const inRange = (date: string) => (allTime ? true : day ? date === day : date.startsWith(month));
+  const items: Item[] = [
+    ...incomes.map(i => ({ ...i, isExpense: false as const })),
+    ...expenses.map(e => ({ ...e, isExpense: true as const })),
+  ]
+    .filter(i => inRange(i.date))
+    .filter(i => filter === 'all' || (filter === 'income' ? !i.isExpense : i.isExpense && i.category === filter))
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.created_at || '').localeCompare(a.created_at || ''));
 
-  const handleNextMonth = () => {
-    const [y, m] = selectedMonth.split('-').map(Number);
-    const nextDate = new Date(y, m, 1);
-    setSelectedMonth(`${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`);
-    setSelectedCategory(null);
-  };
+  const groups = new Map<string, Item[]>();
+  items.forEach(i => groups.set(i.date, [...(groups.get(i.date) ?? []), i]));
 
-  const [selectedYear, selectedMonthNum] = selectedMonth.split('-');
-  const isCurrentMonth = selectedMonth === currentMonthStr;
+  // 분류를 골랐을 때만 그 분류의 합계를 보여준다 (수입 합계는 보여주지 않음)
+  const filteredSpent =
+    filter !== 'all' && filter !== 'income'
+      ? items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0)
+      : null;
 
-  // 선택된 달의 데이터 필터링 (전체 기간 모드일 땐 전체)
-  const targetExpenses = isAllTime ? expenses : expenses.filter(e => e.date.startsWith(selectedMonth));
-  const targetIncomes = isAllTime ? incomes : incomes.filter(i => i.date.startsWith(selectedMonth));
+  const newDate = day ?? (isCurrentMonth || allTime ? today : `${month}-01`);
 
-  // 실제 지출(납부 완료) vs 납부 예정 분리
-  const actualExpenses = targetExpenses.filter(e => !e.is_pending);
-  const pendingExpenses = targetExpenses.filter(e => e.is_pending);
-
-  const totalExpense = actualExpenses.reduce((sum, e) => sum + e.amount, 0);
-  const totalPendingExpense = pendingExpenses.reduce((sum, e) => sum + e.amount, 0);
-  const totalIncome = targetIncomes.reduce((sum, i) => sum + i.amount, 0);
-  const totalSaved = totalIncome - totalExpense;
-
-  // 카테고리별 합계 계산 (실제 지출 기준)
-  const categoryMap: Record<string, number> = {};
-  actualExpenses.forEach(e => {
-    categoryMap[e.category] = (categoryMap[e.category] || 0) + e.amount;
-  });
-
-  const categoryBreakdown = Object.entries(categoryMap)
-    .sort(([, a], [, b]) => b - a)
-    .map(([catKey, amount]) => {
-      const catInfo = CATEGORIES[catKey as keyof typeof CATEGORIES];
-      const percent = totalExpense > 0 ? Math.round((amount / totalExpense) * 100) : 0;
-      return {
-        key: catKey,
-        label: catInfo?.label || catKey,
-        emoji: catInfo?.emoji || '🏷️',
-        amount,
-        percent,
-      };
-    });
-
-  // 데이터 합치기 및 날짜 최신순 정렬
-  const allItems = [
-    ...targetExpenses.map(e => ({ ...e, isExpense: true as const })),
-    ...targetIncomes.map(i => ({ ...i, isExpense: false as const })),
-  ].sort((a, b) => {
-    if (a.date !== b.date) {
-      return b.date.localeCompare(a.date);
-    }
-    return (b.created_at || '').localeCompare(a.created_at || '');
-  });
-
-  const filteredItems = allItems.filter(item => {
-    if (filterType === 'expense' && !item.isExpense) return false;
-    if (filterType === 'income' && item.isExpense) return false;
-    if (selectedCategory) {
-      if (!item.isExpense) return false;
-      if (item.category !== selectedCategory) return false;
-    }
-    return true;
-  });
-
-  // 날짜별 그룹핑
-  const groupedByDate: Record<string, typeof filteredItems> = {};
-  filteredItems.forEach(item => {
-    if (!groupedByDate[item.date]) {
-      groupedByDate[item.date] = [];
-    }
-    groupedByDate[item.date].push(item);
-  });
-
-  // 최신 날짜가 맨 위로 오도록 내림차순 정렬
-  const dates = Object.keys(groupedByDate).sort((a, b) => b.localeCompare(a));
-
-  const formatDateTitle = (dateStr: string) => {
-    try {
-      const parts = dateStr.split('-');
-      const m = parseInt(parts[1], 10);
-      const d = parseInt(parts[2], 10);
-      const targetDate = new Date(`${dateStr}T00:00:00`);
-      const days = ['일', '월', '화', '수', '목', '금', '토'];
-      const dayName = days[targetDate.getDay()] || '';
-
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const isToday = dateStr === todayStr;
-
-      return {
-        label: `${m}월 ${d}일 (${dayName})`,
-        isToday,
-      };
-    } catch {
-      return { label: dateStr, isToday: false };
-    }
-  };
-
-  // 범주 구분용: 수입 → 각 지출 범주 순으로 묶고, 범주가 바뀌면 구분 줄 표시
-  const groupOrder: string[] = ['income', 'business', 'food', 'shopping', 'entertainment', 'fixed'];
-  const groupKeyOf = (it: any): string => {
-    if (!it.isExpense) return 'income';
-    return groupOrder.includes(it.category) ? it.category : 'entertainment';
-  };
-  const sortByGroup = <T,>(arr: T[]): T[] =>
-    [...arr].sort((a, b) => groupOrder.indexOf(groupKeyOf(a)) - groupOrder.indexOf(groupKeyOf(b)));
-  const groupLabelOf = (k: string): string => {
-    if (k === 'income') return '💰 수입';
-    const info = (CATEGORIES as any)[k];
-    return `${info?.emoji || '🏷️'} ${info?.label || '기타'}`;
+  const move = (by: number) => {
+    setDay(null);
+    onMoveMonth(by);
   };
 
   return (
-    <div className="space-y-4 pb-24">
-      {/* 1. 상단 년/월 네비게이터 & 요약 배너 */}
-      <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-        <div className="flex items-center justify-between">
-          <button
-            onClick={handlePrevMonth}
-            disabled={isAllTime}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
-            title="이전 달"
-          >
-            <ChevronLeft size={20} />
-          </button>
-
-          <div className="flex flex-col items-center">
-            {isAllTime ? (
-              <span className="text-base md:text-lg font-bold text-slate-800">전체 기간 내역</span>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span className="text-lg md:text-xl font-extrabold text-slate-900 tracking-tight tabular-nums">
-                  {selectedYear}년 {parseInt(selectedMonthNum, 10)}월
-                </span>
-                {isCurrentMonth ? (
-                  <span className="text-[10px] bg-emerald-50 text-emerald-600 font-semibold px-2 py-0.5 rounded-full border border-emerald-200/60">
-                    이번 달
-                  </span>
-                ) : (
-                  <button
-                    onClick={() => setSelectedMonth(currentMonthStr)}
-                    className="text-[10px] bg-slate-100 text-slate-600 hover:text-slate-900 font-medium px-2 py-0.5 rounded-full transition"
-                  >
-                    이번 달로
-                  </button>
-                )}
-              </div>
-            )}
-            <button
-              onClick={() => setIsAllTime(!isAllTime)}
-              className="text-[11px] text-slate-400 hover:text-slate-600 mt-0.5 underline transition"
-            >
-              {isAllTime ? '월별로 보기' : '전체 기간 모아보기'}
-            </button>
-          </div>
-
-          <button
-            onClick={handleNextMonth}
-            disabled={isAllTime}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
-            title="다음 달"
-          >
-            <ChevronRight size={20} />
-          </button>
-        </div>
-
-        {/* 해당 월의 3대 요약 지표 */}
-        <div className="mt-5 grid grid-cols-3 gap-2 pt-4 border-t border-slate-100 text-center">
-          <div className="bg-[#F8FAFC] rounded-2xl p-2.5 border border-slate-200/60">
-            <span className="text-[11px] text-slate-500 block">수입</span>
-            <span className="text-xs md:text-sm font-bold text-emerald-600 tabular-nums">
-              +{totalIncome.toLocaleString()}원
-            </span>
-          </div>
-          <div className="bg-[#F8FAFC] rounded-2xl p-2.5 border border-slate-200/60">
-            <span className="text-[11px] text-slate-500 block">실제 지출</span>
-            <span className="text-xs md:text-sm font-bold text-slate-800 tabular-nums">
-              {totalExpense > 0 ? '-' : ''}{totalExpense.toLocaleString()}원
-            </span>
-          </div>
-          <div className="bg-[#F8FAFC] rounded-2xl p-2.5 border border-slate-200/60">
-            <span className="text-[11px] text-slate-500 block">남긴 돈</span>
-            <span className={`text-xs md:text-sm font-extrabold tabular-nums ${totalSaved >= 0 ? 'text-emerald-600' : 'text-rose-500'}`}>
-              {totalSaved > 0 ? '+' : ''}{totalSaved.toLocaleString()}원
-            </span>
-          </div>
-        </div>
-
-        {/* 내역 탭 상단 빠른 지출/수입 등록 버튼 */}
-        {(onOpenExpense || onOpenIncome) && (
-          <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-            {onOpenExpense && (
-              <button
-                type="button"
-                onClick={() => {
-                  const defaultTargetDate = isAllTime ? undefined : `${selectedMonth}-01`;
-                  onOpenExpense('food', defaultTargetDate);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition text-xs font-bold flex items-center gap-1 active:scale-95 shadow-2xs"
-              >
-                <Minus size={13} className="text-rose-600" />
-                <span>지출 추가</span>
-              </button>
-            )}
-            {onOpenIncome && (
-              <button
-                type="button"
-                onClick={() => {
-                  const defaultTargetDate = isAllTime ? undefined : `${selectedMonth}-01`;
-                  onOpenIncome(defaultTargetDate);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition text-xs font-bold flex items-center gap-1 active:scale-95 shadow-2xs"
-              >
-                <Plus size={13} className="text-emerald-600" />
-                <span>수입 추가</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {totalPendingExpense > 0 && (
-          <div className="mt-3 py-2 px-3 bg-amber-50/70 border border-amber-200/60 rounded-xl flex items-center justify-between text-xs">
-            <div className="flex items-center gap-1.5 text-amber-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-              <span className="font-semibold">납부 예정 고정비</span>
-              <span className="text-[10px] text-amber-600">(지출 합계 미포함)</span>
-            </div>
-            <span className="font-bold text-amber-900 tabular-nums">
-              {totalPendingExpense.toLocaleString()}원
-            </span>
-          </div>
-        )}
-      </section>
-
-      {/* 2. 카테고리별 지출 분석 카드 */}
-      {totalExpense > 0 && filterType !== 'income' && (
-        <section className="bg-white border border-slate-200/80 rounded-2xl p-4 md:p-5 shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <PieChart size={16} className="text-emerald-500" />
-              <h3 className="text-xs md:text-sm font-bold text-slate-900">
-                {isAllTime ? '전체' : `${parseInt(selectedMonthNum, 10)}월`} 지출 분류
-              </h3>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                총 {totalExpense.toLocaleString()}원
+    <div className="pb-28 pt-2 md:grid md:grid-cols-[400px_minmax(0,1fr)] md:gap-12 md:pb-16 md:pt-0">
+      <div className="self-start md:sticky md:top-6">
+        {!allTime && (
+          <>
+            <MonthNav
+              month={month}
+              onMove={move}
+              onReset={() => {
+                setDay(null);
+                onResetMonth();
+              }}
+              isCurrent={isCurrentMonth}
+            />
+            <div className="mt-3 flex items-end justify-between gap-3">
+              <span className="pb-2 text-base font-semibold">{isCurrentMonth ? '이번 달' : `${monthNumber(month)}월`} 순수입</span>
+              <span className={`final-total text-[1.75rem] leading-tight ${summary.net < 0 ? 'text-loss' : ''}`}>
+                {plain(summary.net)}
+                <span className="ml-0.5 text-base font-semibold tracking-normal">원</span>
               </span>
             </div>
-            <button
-              onClick={() => setIsCategoryBreakdownOpen(!isCategoryBreakdownOpen)}
-              className="text-slate-400 hover:text-slate-700 p-1 rounded-lg transition"
-            >
-              {isCategoryBreakdownOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-            </button>
-          </div>
+            <Calendar month={month} daily={daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
+            <p className="mt-2 text-xs text-sub">
+              날짜별 순수입, 만 원 단위.
+              {summary.paidFixed > 0 && ` 체크한 고정비 ${won(summary.paidFixed)}은 날짜가 없어서 위 합계에만 들어가.`}
+            </p>
+          </>
+        )}
 
-          {isCategoryBreakdownOpen && (
-            <div className="mt-3.5 space-y-2.5">
-              <div className="text-[11px] text-slate-500 mb-1">
-                카테고리를 누르면 해당 항목 지출만 모아볼 수 있습니다.
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {categoryBreakdown.map((cat) => {
-                  const isSelected = selectedCategory === cat.key;
-                  return (
-                    <button
-                      key={cat.key}
-                      onClick={() => setSelectedCategory(isSelected ? null : cat.key)}
-                      className={`p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
-                        isSelected
-                          ? 'bg-emerald-50 border-emerald-400'
-                          : 'bg-slate-50/80 border-slate-200/60 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-base">{cat.emoji}</span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-800 truncate">
-                            {cat.label}
-                          </div>
-                          <div className="text-[10px] text-slate-400 tabular-nums">
-                            {cat.percent}%
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-xs font-bold text-slate-900 tabular-nums text-right">
-                        {cat.amount.toLocaleString()}원
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 선택된 카테고리 필터 해제 배너 */}
-      {selectedCategory && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 px-3 flex items-center justify-between text-xs">
-          <span className="text-emerald-800 font-medium">
-            <strong>{CATEGORIES[selectedCategory as keyof typeof CATEGORIES]?.emoji} {CATEGORIES[selectedCategory as keyof typeof CATEGORIES]?.label}</strong> 지출만 모아보는 중
-          </span>
-          <button
-            onClick={() => setSelectedCategory(null)}
-            className="flex items-center gap-1 text-[11px] text-emerald-700 hover:text-emerald-900 bg-white border border-emerald-200/80 px-2 py-0.5 rounded-md transition shadow-xs"
-          >
-            <span>전체보기</span>
-            <X size={12} />
-          </button>
-        </div>
-      )}
-
-      {/* 상단 필터 탭 */}
-      <div className="flex bg-slate-100 p-1 rounded-2xl text-xs font-semibold">
-        {(['all', 'expense', 'income'] as const).map(type => (
-          <button
-            key={type}
-            onClick={() => {
-              setFilterType(type);
-              if (type === 'income') setSelectedCategory(null);
-            }}
-            className={`flex-1 py-2 rounded-xl transition ${
-              filterType === type 
-                ? 'bg-white text-slate-900 shadow-sm' 
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {type === 'all' ? '전체' : type === 'expense' ? '지출' : '수입'}
-          </button>
-        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setAllTime(v => !v);
+            setDay(null);
+          }}
+          className="mt-2 inline-flex h-11 items-center text-sm font-semibold underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink"
+        >
+          {allTime ? '한 달씩 보기' : '전체 기간 모아 보기'}
+        </button>
       </div>
 
-      {dates.length === 0 ? (
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-10 text-center text-slate-400 text-xs leading-relaxed shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-          {isAllTime ? '아직 기록된 내역이 없습니다.' : `${selectedYear}년 ${parseInt(selectedMonthNum, 10)}월에는 기록된 내역이 없습니다.`}
-          <br />하단의 + 버튼을 눌러 지출이나 수입을 기록해보세요!
+      <div className="mt-6 min-w-0 md:mt-0">
+        <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0" role="group" aria-label="분류 고르기">
+          {FILTERS.map(f => (
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)} className={`chip shrink-0 ${filter === f ? 'chip-on' : ''}`}>
+              {filterLabel(f)}
+            </button>
+          ))}
         </div>
-      ) : (
-        dates.map(date => {
-          const items = groupedByDate[date];
-          const { label, isToday } = formatDateTitle(date);
-          const daySpent = items.filter(i => i.isExpense && !i.is_pending).reduce((sum, i) => sum + i.amount, 0);
-          const dayPending = items.filter(i => i.isExpense && i.is_pending).reduce((sum, i) => sum + i.amount, 0);
-          const dayIncome = items.filter(i => !i.isExpense).reduce((sum, i) => sum + i.amount, 0);
 
-          return (
-            <div key={date} className="space-y-2">
-              <div className="text-xs font-bold text-slate-500 px-1 flex flex-wrap items-center justify-between gap-1 pb-1 border-b border-slate-100">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-slate-800 font-extrabold text-xs md:text-sm">{label}</span>
-                  {isToday && (
-                    <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-2 py-0.5 rounded-full border border-emerald-200/60">
-                      오늘
-                    </span>
-                  )}
+        <div className="mt-4 flex min-h-11 flex-wrap items-center justify-between gap-x-3 border-b border-ink">
+          <h2 className="flex items-center gap-1 text-lg font-bold tracking-[-0.02em]">
+            {allTime ? '전체 기간' : day ? dayLabel(day) : `${monthNumber(month)}월 내역`}
+            {day && (
+              <button type="button" onClick={() => setDay(null)} aria-label="날짜 선택 풀기" className="grid h-11 w-11 place-items-center rounded-lg hover:bg-wash">
+                <X size={18} />
+              </button>
+            )}
+          </h2>
+          {filteredSpent !== null ? (
+            <b className="text-base font-bold">{won(filteredSpent)}</b>
+          ) : (
+            <span className="-mr-2.5 flex">
+              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: newDate })}>
+                지출 쓰기
+              </button>
+              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'income', date: newDate })}>
+                수입 쓰기
+              </button>
+            </span>
+          )}
+        </div>
+
+        {groups.size === 0 ? (
+          <p className="py-8 text-sm text-sub">
+            {filter === 'all' ? '여기에 쓴 기록이 아직 없어.' : `${filterLabel(filter)} 기록이 없어.`}
+          </p>
+        ) : (
+          [...groups.entries()].map(([date, list]) => (
+            <div key={date} className="mt-5">
+              {!day && (
+                <div className="flex items-baseline justify-between gap-3 text-sm">
+                  <h3 className="font-semibold">
+                    {allTime && !date.startsWith(today.slice(0, 4)) ? `${date.slice(0, 4)}년 ` : ''}
+                    {dayLabel(date)}
+                    {date === today && <span className="ml-1.5 text-sub">오늘</span>}
+                  </h3>
+                  {filter === 'all' && <span className={`font-semibold ${(daily[date] ?? 0) < 0 ? 'text-loss' : ''}`}>{signed(daily[date] ?? 0)}</span>}
                 </div>
-                <div className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="text-slate-600 font-medium">
-                    총수입 <strong className="text-emerald-600 font-bold">+{dayIncome.toLocaleString()}원</strong>
-                  </span>
-                  <span className="text-slate-300">|</span>
-                  <span className="text-slate-600 font-medium">
-                    총지출 <strong className="text-slate-900 font-bold">{daySpent > 0 ? `-${daySpent.toLocaleString()}원` : '0원'}</strong>
-                  </span>
-                  {dayPending > 0 && (
-                    <span className="text-amber-600 text-[11px] font-medium">
-                      (예정 {dayPending.toLocaleString()}원)
-                    </span>
-                  )}
-                  {/* 해당 날짜 바로 등록 버튼 */}
-                  {(onOpenExpense || onOpenIncome) && (
-                    <div className="flex items-center gap-1 ml-1.5 pl-1.5 border-l border-slate-200">
-                      {onOpenExpense && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenExpense('food', date)}
-                          className="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-[10px] transition"
-                          title={`${date} 지출 추가`}
-                        >
-                          +지출
+              )}
+              <div className="rows mt-1">
+                {list.map(item => (
+                  <ItemRow
+                    key={item.id}
+                    item={item}
+                    onClick={() => onEntry({ mode: 'edit', item })}
+                    action={
+                      item.isExpense &&
+                      item.is_pending && (
+                        <button type="button" onClick={() => onToggleExpensePending(item.id, false)} className="chip ml-1 shrink-0">
+                          냈음
                         </button>
-                      )}
-                      {onOpenIncome && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenIncome(date)}
-                          className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-600 font-bold text-[10px] transition"
-                          title={`${date} 수입 추가`}
-                        >
-                          +수입
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden divide-y divide-slate-100 shadow-[0_4px_20px_rgba(0,0,0,0.03)]">
-                {sortByGroup(items).map((item, idx, arr) => {
-                  const isExp = item.isExpense;
-                  const isPending = isExp && Boolean(item.is_pending);
-                  const catInfo = isExp ? CATEGORIES[item.category] : null;
-                  const gk = groupKeyOf(item);
-                  const showHead = idx === 0 || groupKeyOf(arr[idx - 1]) !== gk;
-
-                  return (
-                    <React.Fragment key={item.id}>
-                    {showHead && (
-                      <div className="px-3.5 py-1.5 bg-slate-50 border-t border-slate-300 first:border-t-0 text-[11px] font-bold text-slate-500">
-                        {groupLabelOf(gk)}
-                      </div>
-                    )}
-                    <div
-                      onClick={() => setSelectedItem(item)}
-                      className="w-full text-left p-3.5 flex items-center justify-between hover:bg-slate-50 active:bg-slate-100 transition cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-lg shrink-0 ${
-                          !isExp
-                            ? 'bg-emerald-50 text-emerald-600 border border-emerald-100'
-                            : isPending
-                              ? 'bg-amber-50 text-amber-600 border border-amber-200/80'
-                              : item.category === 'business'
-                                ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
-                                : item.category === 'food'
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
-                                  : 'bg-slate-100 text-slate-700'
-                        }`}>
-                          {isExp ? catInfo?.emoji : '💰'}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
-                            <span className="truncate">
-                              {isExp && item.category === 'business'
-                                ? '사업비'
-                                : isExp && item.category === 'food'
-                                  ? (catInfo?.label || '음식')
-                                  : (item.memo || (isExp ? catInfo?.label : '수입'))}
-                            </span>
-                            {isPending && (
-                              <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-md font-bold border border-amber-300 shrink-0">
-                                납부 예정
-                              </span>
-                            )}
-                            {isExp && !isPending && item.category === 'fixed' && (
-                              <span className="text-[10px] bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded-md font-bold border border-emerald-200/80 shrink-0">
-                                납부 완료 ✓
-                              </span>
-                            )}
-                            {isExp && catInfo?.isDiscretionary && (
-                              <span className="text-[9px] bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded-md font-medium border border-amber-200/60 shrink-0">
-                                자유소비
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mt-0.5">
-                            <span className={
-                              isExp && item.category === 'business' && item.memo
-                                ? 'text-blue-600 font-medium'
-                                : isExp && item.category === 'food' && item.memo
-                                  ? 'text-amber-600 font-medium'
-                                  : ''
-                            }>
-                              {isExp && (item.category === 'business' || item.category === 'food') && item.memo
-                                ? `(${item.memo})`
-                                : (isExp ? catInfo?.label : '수입')}
-                            </span>
-                            {isPending && (
-                              <span className="text-amber-600 font-medium">· 지출 미차감</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0 ml-3 flex flex-col items-end gap-1">
-                        <div className={`text-sm font-bold tabular-nums ${
-                          !isExp
-                            ? 'text-emerald-600'
-                            : isPending
-                              ? 'text-amber-700 font-semibold'
-                              : 'text-slate-900'
-                        }`}>
-                          {!isExp
-                            ? `+${item.amount.toLocaleString()}원`
-                            : isPending
-                              ? `${item.amount.toLocaleString()}원`
-                              : `-${item.amount.toLocaleString()}원`}
-                        </div>
-                        {isExp && item.category === 'fixed' && onToggleExpensePending && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleExpensePending(item.id, !isPending);
-                            }}
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition ${
-                              isPending
-                                ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-xs'
-                                : 'bg-slate-100 hover:bg-slate-200 text-slate-600 border-slate-200'
-                            }`}
-                            title="클릭 시 납부 예정 / 납부 완료 상태를 즉시 전환합니다"
-                          >
-                            {isPending ? '납부완료 처리' : '예정으로 변경'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    </React.Fragment>
-                  );
-                })}
+                      )
+                    }
+                  />
+                ))}
               </div>
             </div>
-          );
-        })
-      )}
+          ))
+        )}
+      </div>
+    </div>
+  );
+};
 
-      {/* 수정 및 삭제 모달 */}
-      <EditModal
-        isOpen={Boolean(selectedItem)}
-        item={selectedItem}
-        onClose={() => setSelectedItem(null)}
-        onUpdate={onUpdateItem}
-        onDelete={onDeleteItem}
-      />
+// ───────── 달력: 칸마다 그날 순수입 ─────────
+const Calendar = ({
+  month,
+  daily,
+  today,
+  selected,
+  onSelect,
+}: {
+  month: string;
+  daily: Record<string, number>;
+  today: string;
+  selected: string | null;
+  onSelect: (date: string) => void;
+}) => {
+  const [y, m] = month.split('-').map(Number);
+  const blanks = new Date(y, m - 1, 1).getDay();
+  const dates = Array.from({ length: daysInMonth(month) }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`);
+  return (
+    <div className="mt-5 grid grid-cols-7 gap-y-1 text-center">
+      {['일', '월', '화', '수', '목', '금', '토'].map(w => (
+        <span key={w} className="pb-1 text-xs text-sub">
+          {w}
+        </span>
+      ))}
+      {Array.from({ length: blanks }, (_, i) => (
+        <span key={`b${i}`} />
+      ))}
+      {dates.map(date => {
+        const net = daily[date];
+        const on = selected === date;
+        return (
+          <button
+            key={date}
+            type="button"
+            disabled={date > today && net === undefined}
+            aria-pressed={on}
+            aria-label={`${dayLabel(date)}${net === undefined ? ', 기록 없음' : `, 순수입 ${won(net)}`}`}
+            onClick={() => onSelect(date)}
+            className={`flex h-[52px] flex-col items-center justify-center rounded-lg transition-colors duration-150 disabled:text-sub/60 ${on ? 'bg-ink text-white' : 'enabled:hover:bg-wash'}`}
+          >
+            <span className={`text-sm leading-5 ${date === today ? 'font-extrabold underline decoration-2 underline-offset-2' : ''}`}>{Number(date.slice(8))}</span>
+            <span className={`h-4 text-[0.6875rem] font-semibold leading-4 tracking-[-0.02em] ${!on && (net ?? 0) < 0 ? 'text-loss' : ''}`}>
+              {net === undefined ? '' : inMan(net)}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 };

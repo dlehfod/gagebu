@@ -22,7 +22,7 @@ export const Login: React.FC = () => {
     setError('');
     const { error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (signInError) {
-      setError('이메일 또는 비밀번호가 맞지 않아요.');
+      setError(signInError.status === 400 ? '이메일이나 비밀번호가 안 맞아. 다시 확인해 줘.' : '로그인 서버에 연결하지 못했어. 잠시 뒤 다시 해 줘.');
     } else {
       try {
         localStorage.setItem('app_login_email', email.trim());
@@ -34,40 +34,26 @@ export const Login: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center px-5">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4"
-      >
-        <div className="text-center">
-          <div className="text-3xl">🐰</div>
-          <h1 className="mt-2 text-lg font-black text-slate-900">가계부 로그인</h1>
-        </div>
-        <input
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={e => setEmail(e.target.value)}
-          placeholder="이메일"
-          className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300"
-        />
-        <input
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={e => setPassword(e.target.value)}
-          placeholder="비밀번호"
-          className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-300"
-        />
-        {error && <p className="text-xs font-semibold text-rose-500">{error}</p>}
-        <button
-          type="submit"
-          disabled={loading || !email || !password}
-          className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-sm py-2.5 rounded-xl transition"
-        >
-          {loading ? '로그인 중...' : '로그인'}
+    <main className="grid min-h-dvh place-items-center bg-ink px-5 py-10 text-white">
+      <form onSubmit={handleSubmit} className="w-full max-w-sm">
+        <h1 className="final-total text-[2.25rem] leading-tight">가계부</h1>
+        <label className="mt-9 block">
+          <span className="mb-1.5 block text-sm font-semibold">이메일</span>
+          <input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} className="field border-transparent" />
+        </label>
+        <label className="mt-4 block">
+          <span className="mb-1.5 block text-sm font-semibold">비밀번호</span>
+          <input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} className="field border-transparent" />
+        </label>
+        {error && (
+          <p className="mt-4 text-sm font-medium text-loss-bright" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" disabled={loading || !email || !password} className="btn mt-6 w-full bg-white text-ink hover:bg-white/90 disabled:bg-white/25 disabled:text-white/70">
+          {loading ? '로그인 중' : '로그인'}
         </button>
       </form>
-    </div>
+    </main>
   );
 };
