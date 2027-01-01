@@ -44,7 +44,7 @@ export const Dashboard = (props: DashboardProps) => {
     <div className="pb-28 md:grid md:grid-cols-[360px_minmax(0,1fr)] md:gap-12 md:pb-16">
       {/* 순수입: 흑자면 검정, 적자면 빨강 */}
       <div
-        className={`-mx-5 -mt-px self-start px-5 pb-7 text-white transition-colors duration-300 md:sticky md:top-6 md:mx-0 md:mt-0 md:rounded-2xl md:p-7 ${
+        className={`-mx-5 -mt-px self-start px-5 pb-5 text-white transition-colors duration-300 md:sticky md:top-6 md:mx-0 md:mt-0 md:rounded-2xl md:p-7 ${
           inRed ? 'bg-loss' : 'bg-ink'
         }`}
       >
@@ -89,19 +89,10 @@ export const Dashboard = (props: DashboardProps) => {
           </p>
         </div>
 
-        <div className="mt-6 grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense' })} className="btn bg-white text-ink hover:bg-white/90">
-            지출 쓰기
-          </button>
-          <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'income' })} className="btn border border-white/50 text-white hover:bg-white/10">
-            수입 쓰기
-          </button>
-        </div>
-
         <button
           type="button"
           onClick={() => setEditingWorth(true)}
-          className="-mb-2 mt-6 flex min-h-12 w-full items-center justify-between gap-3 border-t border-white/25 pt-3 text-left"
+          className="-mb-2 mt-5 flex min-h-12 w-full items-center justify-between gap-3 border-t border-white/25 pt-3 text-left"
         >
           <span className="text-sm font-semibold">전재산</span>
           <span className="flex items-center gap-2 text-base font-bold">
@@ -111,7 +102,7 @@ export const Dashboard = (props: DashboardProps) => {
         </button>
       </div>
 
-      <div className="space-y-11 pt-8 md:pt-0">
+      <div className="space-y-11 pt-6 md:pt-0">
         {isCurrentMonth && <Today incomes={incomes} expenses={expenses} onEntry={onEntry} />}
         <Spending {...props} name={name} />
         {isCurrentMonth && <FixedList {...props} />}
@@ -143,8 +134,16 @@ const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 
           순수입 <b className={`font-bold ${net < 0 ? 'text-loss' : ''}`}>{signed(net)}원</b>
         </span>
       </p>
+      <div className="grid grid-cols-2 gap-2 pb-3 pt-2.5">
+        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: today })} className="btn-ink">
+          오늘 지출 쓰기
+        </button>
+        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'income', date: today })} className="btn-line">
+          오늘 수입 쓰기
+        </button>
+      </div>
       {items.length === 0 ? (
-        <p className="py-5 text-sm text-sub">아직 쓴 기록이 없어.</p>
+        <p className="py-3 text-sm text-sub">아직 쓴 기록이 없어.</p>
       ) : (
         <div className="rows">
           {items.map(item => (
