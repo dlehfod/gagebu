@@ -169,8 +169,8 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
 
       {kind === 'expense' && (
         <div>
-          <span className="mb-1.5 block text-sm font-semibold">어디에</span>
-          <div className="grid grid-cols-5 gap-1.5">
+          <span className="mb-1.5 block text-sm font-semibold">큰 범주</span>
+          <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="큰 범주">
             {ORDER.map(key => (
               <button
                 key={key}
@@ -187,6 +187,12 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
                 <CategoryIcon category={key} size={20} />
                 {CATEGORIES[key].label}
               </button>
+            ))}
+          </div>
+          {/* 고른 큰 범주에서 세부 항목 칸으로 이어지는 꼬리 */}
+          <div className="grid grid-cols-5 gap-1.5 pt-1" aria-hidden>
+            {ORDER.map(key => (
+              <span key={key} className={`mx-auto h-2 w-4 [clip-path:polygon(50%_0,100%_100%,0_100%)] ${category === key ? 'bg-wash' : ''}`} />
             ))}
           </div>
           <TagPicker key={category} category={category} value={memo} onPick={setMemo} />
@@ -260,7 +266,7 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
 
 /** 분류 안의 세부 항목. 고르면 메모 칸에 들어간다 (기존 기록 방식 그대로) */
 const TagPicker = ({ category, value, onPick }: { category: ExpenseCategory; value: string; onPick: (tag: string) => void }) => {
-  const [tags, setTags] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[] | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
@@ -278,9 +284,16 @@ const TagPicker = ({ category, value, onPick }: { category: ExpenseCategory; val
   };
 
   return (
-    <div className="mt-3">
+    <div className="rounded-xl bg-wash px-3.5 pb-3.5 pt-1" role="group" aria-label={`${CATEGORIES[category].label} 세부 항목`}>
+      <div className="flex min-h-11 items-center justify-between gap-3">
+        <span className="text-sm font-semibold">{CATEGORIES[category].label} 세부 항목</span>
+        <button type="button" onClick={() => setEditing(v => !v)} className="-mr-1 inline-flex h-11 shrink-0 items-center px-1 text-sm font-medium text-sub underline decoration-line underline-offset-4 hover:text-ink">
+          {editing ? '편집 끝' : '항목 편집'}
+        </button>
+      </div>
+      {tags?.length === 0 && !editing && <p className="text-sm text-sub">아직 없어. 항목 편집을 눌러서 추가해.</p>}
       <div className="flex flex-wrap gap-2">
-        {tags.map(tag =>
+        {tags?.map(tag =>
           editing ? (
             <button
               key={tag}
@@ -291,20 +304,17 @@ const TagPicker = ({ category, value, onPick }: { category: ExpenseCategory; val
                 setTags(await TAGS[category].remove(tag));
                 if (value === tag) onPick('');
               }}
-              className="chip gap-1.5 text-loss hover:border-loss"
+              className="tag gap-1.5 text-loss hover:border-loss"
             >
               {tag}
               <Trash2 size={14} />
             </button>
           ) : (
-            <button key={tag} type="button" aria-pressed={value === tag} onClick={() => onPick(value === tag ? '' : tag)} className={`chip ${value === tag ? 'chip-on' : ''}`}>
+            <button key={tag} type="button" aria-pressed={value === tag} onClick={() => onPick(value === tag ? '' : tag)} className={`tag ${value === tag ? 'tag-on' : ''}`}>
               {tag}
             </button>
           ),
         )}
-        <button type="button" onClick={() => setEditing(v => !v)} className="inline-flex h-11 items-center px-2 text-sm font-medium text-sub underline decoration-line underline-offset-4 hover:text-ink">
-          {editing ? '편집 끝' : '항목 편집'}
-        </button>
       </div>
       {editing && (
         <div className="mt-2 flex gap-2">

@@ -70,6 +70,15 @@
     @apply border-ink bg-ink text-white;
   }
 
+  /* 세부 항목: 까맣게 차는 큰 범주와 헷갈리지 않게, 둥근 모양에 테두리로만 고른 표시 */
+  .tag {
+    @apply inline-flex h-11 items-center rounded-full border border-line bg-white px-4 text-sm font-medium text-ink transition-[border-color,box-shadow] duration-150 hover:border-ink;
+  }
+  .tag-on {
+    @apply border-ink font-bold;
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
   .rows > * + * {
     @apply border-t border-line;
   }
