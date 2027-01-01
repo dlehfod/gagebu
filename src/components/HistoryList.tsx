@@ -17,9 +17,9 @@ interface HistoryListProps {
   onToggleExpensePending: (id: string, is_pending: boolean) => void;
 }
 
-type Filter = 'all' | 'income' | ExpenseCategory;
-const FILTERS: Filter[] = ['all', 'income', 'food', 'entertainment', 'shopping', 'business', 'fixed'];
-const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'income' ? '수입' : CATEGORIES[f].label);
+type Filter = 'all' | 'expense' | 'income' | ExpenseCategory;
+const FILTERS: Filter[] = ['all', 'expense', 'income', 'food', 'entertainment', 'shopping', 'business', 'fixed'];
+const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'expense' ? '지출' : f === 'income' ? '수입' : CATEGORIES[f].label);
 
 export const HistoryList = ({
   month,
@@ -45,7 +45,7 @@ export const HistoryList = ({
     ...expenses.map(e => ({ ...e, isExpense: true as const })),
   ]
     .filter(i => inRange(i.date))
-    .filter(i => filter === 'all' || (filter === 'income' ? !i.isExpense : i.isExpense && i.category === filter))
+    .filter(i => filter === 'all' || (filter === 'income' ? !i.isExpense : i.isExpense && (filter === 'expense' || i.category === filter)))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.created_at || '').localeCompare(a.created_at || ''));
 
   const groups = new Map<string, Item[]>();
@@ -56,6 +56,9 @@ export const HistoryList = ({
     filter !== 'all' && filter !== 'income'
       ? items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0)
       : null;
+
+  // 적어 뒀지만 아직 안 낸 돈 (순수입에서 안 뺀 것)
+  const pendingTotal = expenses.reduce((s, e) => s + (e.is_pending && e.date.startsWith(month) ? e.amount : 0), 0);
 
   const newDate = day ?? (isCurrentMonth || allTime ? today : `${month}-01`);
 
@@ -85,6 +88,18 @@ export const HistoryList = ({
                 <span className="ml-0.5 text-base font-semibold tracking-normal">원</span>
               </span>
             </div>
+            <dl className="mt-3 space-y-1 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-sub">쓴 돈</dt>
+                <dd className="font-semibold">{won(summary.spent)}</dd>
+              </div>
+              {pendingTotal > 0 && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-sub">적어 뒀지만 아직 안 낸 돈</dt>
+                  <dd className="font-semibold">{won(pendingTotal)}</dd>
+                </div>
+              )}
+            </dl>
             <Calendar month={month} daily={daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
             <p className="mt-2 text-xs text-sub">
               날짜별 순수입, 만 원 단위.

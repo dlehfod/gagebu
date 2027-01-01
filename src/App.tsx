@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { House, Landmark, MessageSquareText, ReceiptText, Settings as SettingsIcon } from 'lucide-react';
+import { House, Landmark, MessageSquareText, Plus, ReceiptText, Settings as SettingsIcon } from 'lucide-react';
 import { storageService } from './lib/storage';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
 import { monthOf, shiftMonth, summarizeMonth, toViewExpense } from './lib/calc';
@@ -435,6 +435,11 @@ export function App() {
             </button>
           ))}
         </nav>
+        {!onHome && (
+          <button type="button" onClick={() => setEntry({ mode: 'add', kind: 'expense' })} className="btn-small -mr-2.5 md:hidden">
+            <Plus size={17} /> 쓰기
+          </button>
+        )}
       </header>
 
       <main className="flex-1">

@@ -56,7 +56,11 @@ export const AssetManager = ({ assets, defaultAssetId, netWorth, onAddAsset, onU
           {plain(netWorth)}
           <span className="ml-1 text-lg font-semibold tracking-normal">원</span>
         </p>
-        {debtTotal > 0 && <p className="mt-3 text-sm text-sub">빚 {won(debtTotal)}을 뺀 금액</p>}
+        {debtTotal > 0 && (
+          <p className="mt-3 text-sm text-sub">
+            통장과 현금 {won(netWorth + debtTotal)}에서 빚 {won(debtTotal)}을 뺀 금액
+          </p>
+        )}
       </div>
 
       <Section

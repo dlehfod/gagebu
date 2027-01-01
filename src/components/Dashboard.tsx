@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import { CATEGORIES, getLocalDateString, type Expense, type ExpenseCategory, type FixedExpense, type Income, type Settings } from '../types';
 import { LIVING, OUTSIDE, dayLabel, daysInMonth, manWon, monthNumber, plain, signed, won, type MonthSummary } from '../lib/calc';
 import { Bar, CategoryIcon, Field, ItemRow, MoneyInput, MonthNav, Section, Sheet, type Item } from './ui';
@@ -40,11 +40,10 @@ export const Dashboard = (props: DashboardProps) => {
   const daysLeft = daysInMonth(month) - new Date().getDate() + 1;
   const perDay = Math.floor(left / daysLeft / 1000) * 1000;
 
-  const todayItems: Item[] = [
-    ...incomes.filter(i => i.date === today).map(i => ({ ...i, isExpense: false as const })),
-    ...expenses.filter(e => e.date === today).map(e => ({ ...e, isExpense: true as const })),
-  ].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-  const todayNet = todayItems.reduce((s, i) => s + (i.isExpense ? (i.is_pending ? 0 : -i.amount) : i.amount), 0);
+  // 지난달을 보면 그 달에 마지막으로 쓴 날부터 보여준다
+  const startDay = isCurrentMonth
+    ? today
+    : [...incomes, ...expenses].reduce((last, i) => (i.date.startsWith(month) && i.date > last ? i.date : last), '') || `${month}-01`;
 
   const netText = plain(summary.net);
 
@@ -63,7 +62,7 @@ export const Dashboard = (props: DashboardProps) => {
           {loading ? (
             <div className="mt-2 h-[68px] w-56 animate-pulse rounded-lg bg-white/15" />
           ) : (
-            <p className={`final-total mt-1 leading-tight ${netText.length > 11 ? 'text-[2.125rem]' : 'text-[2.75rem]'}`}>
+            <p className={`final-total mt-1 leading-tight whitespace-nowrap ${netText.length > 11 ? 'text-[clamp(1.75rem,9vw,2.125rem)]' : netText.length > 9 ? 'text-[clamp(2rem,11vw,2.75rem)]' : 'text-[2.75rem]'}`}>
               {netText}
               <span className="ml-1 text-xl font-semibold tracking-normal">원</span>
             </p>
@@ -73,17 +72,23 @@ export const Dashboard = (props: DashboardProps) => {
           </p>
         </div>
 
-        <div className="mt-7">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="text-sm font-semibold">{left >= 0 ? '남은 생활비' : '생활비 초과'}</span>
-            <span className="text-xl font-bold tracking-[-0.02em]">{loading ? '' : won(Math.abs(left))}</span>
+        <div className="mt-6 border-t border-white/25 pt-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold">{name} 생활비</p>
+              <p className="mt-0.5 whitespace-nowrap text-[clamp(1rem,5.2vw,1.25rem)] font-bold tracking-[-0.02em]">{loading ? '' : won(summary.living)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-sm font-semibold">{left >= 0 ? '남은 생활비' : '한도 넘은 돈'}</p>
+              <p className="mt-0.5 whitespace-nowrap text-[clamp(1rem,5.2vw,1.25rem)] font-bold tracking-[-0.02em]">{loading ? '' : won(Math.abs(left))}</p>
+            </div>
           </div>
-          <div className="mt-2">
+          <div className="mt-3">
             <Bar ratio={loading ? 0 : summary.living / limit} tone={left < 0 && !inRed ? 'bright' : 'white'} />
           </div>
           <p className="mt-2 flex justify-between gap-3 text-sm text-white/80">
             <span>
-              {manWon(limit)} 중 {won(summary.living)} 씀
+              한도 {manWon(limit)} 중 {Math.round((summary.living / limit) * 100)}% 씀
             </span>
             {isCurrentMonth && perDay > 0 && <span className="shrink-0">하루 {won(perDay)}씩</span>}
           </p>
@@ -112,35 +117,90 @@ export const Dashboard = (props: DashboardProps) => {
       </div>
 
       <div className="space-y-11 pt-8 md:pt-0">
-        {isCurrentMonth && (
-          <Section
-            title="오늘"
-            aside={
-              todayItems.length > 0 && (
-                <span className="text-base">
-                  순수입 <b className={`font-bold ${todayNet < 0 ? 'text-loss' : ''}`}>{signed(todayNet)}원</b>
-                </span>
-              )
-            }
-          >
-            {todayItems.length === 0 ? (
-              <p className="py-6 text-sm text-sub">{dayLabel(today)}, 아직 쓴 기록이 없어. 위에서 지출이나 수입을 적으면 여기에 쌓여.</p>
-            ) : (
-              <div className="rows">
-                {todayItems.map(item => (
-                  <ItemRow key={item.id} item={item} onClick={() => onEntry({ mode: 'edit', item })} />
-                ))}
-              </div>
-            )}
-          </Section>
-        )}
-
+        <DayLog key={month} start={startDay} incomes={incomes} expenses={expenses} onEntry={onEntry} />
         <Spending {...props} name={name} />
         {isCurrentMonth && <FixedList {...props} />}
       </div>
 
       <WorthSheet open={editingWorth} current={netWorth} onClose={() => setEditingWorth(false)} onSave={props.onUpdateNetWorth} />
     </div>
+  );
+};
+
+// ───────── 하루씩 보기 ─────────
+const DayLog = ({ start, incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 'expenses' | 'onEntry'> & { start: string }) => {
+  const [day, setDay] = useState(start);
+  const today = getLocalDateString();
+  const move = (by: number) => {
+    const d = new Date(`${day}T00:00:00`);
+    d.setDate(d.getDate() + by);
+    setDay(getLocalDateString(d));
+  };
+
+  const items: Item[] = [
+    ...incomes.filter(i => i.date === day).map(i => ({ ...i, isExpense: false as const })),
+    ...expenses.filter(e => e.date === day).map(e => ({ ...e, isExpense: true as const })),
+  ].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  const spent = items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0);
+  const net = items.reduce((s, i) => s + (i.isExpense ? 0 : i.amount), 0) - spent;
+  const arrow = 'grid h-11 w-11 place-items-center rounded-lg transition-colors duration-150 enabled:hover:bg-wash disabled:text-sub/50';
+
+  return (
+    <Section
+      title={day === today ? '오늘' : dayLabel(day)}
+      aside={
+        <span className="-mr-3 flex">
+          <button type="button" className={arrow} onClick={() => move(-1)} aria-label="이전 날">
+            <ChevronLeft size={20} />
+          </button>
+          <span className="relative grid h-11 w-11 place-items-center rounded-lg transition-colors duration-150 focus-within:bg-wash hover:bg-wash">
+            <CalendarDays size={19} aria-hidden />
+            <input
+              type="date"
+              aria-label="날짜 고르기"
+              value={day}
+              max={today}
+              onClick={e => e.currentTarget.showPicker?.()}
+              onChange={e => e.target.value && setDay(e.target.value)}
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            />
+          </span>
+          <button type="button" className={arrow} onClick={() => move(1)} disabled={day >= today} aria-label="다음 날">
+            <ChevronRight size={20} />
+          </button>
+        </span>
+      }
+    >
+      {items.length === 0 ? (
+        <p className="py-5 text-sm text-sub">{day === today ? `${dayLabel(today)}, 아직 쓴 기록이 없어.` : '이날은 쓴 기록이 없어.'}</p>
+      ) : (
+        <>
+          <p className="flex justify-between gap-3 border-b border-line py-3 text-base">
+            <span>
+              쓴 돈 <b className="font-bold">{won(spent)}</b>
+            </span>
+            <span>
+              순수입 <b className={`font-bold ${net < 0 ? 'text-loss' : ''}`}>{signed(net)}원</b>
+            </span>
+          </p>
+          <div className="rows">
+            {items.map(item => (
+              <ItemRow key={item.id} item={item} onClick={() => onEntry({ mode: 'edit', item })} />
+            ))}
+          </div>
+        </>
+      )}
+      {day !== today && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: day })}>
+            이날 지출 쓰기
+          </button>
+          <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'income', date: day })}>
+            이날 수입 쓰기
+          </button>
+        </div>
+      )}
+    </Section>
   );
 };
 
@@ -195,17 +255,23 @@ const Spending = ({ month, isCurrentMonth, summary, expenses, fixedExpenses, pai
           )}
         </button>
         {open && (
-          <ul className="mb-3 ml-12 space-y-2 border-t border-line pt-3">
+          <div className="mb-3 ml-12 border-t border-line pt-3">
+            <ul className="space-y-2">
             {breakdown(key).map(([tag, v]) => (
-              <li key={tag} className="flex items-baseline justify-between gap-3 pr-7 text-sm">
-                <span className="min-w-0 truncate">
+              <li key={tag} className="flex items-baseline gap-3 pr-7 text-sm">
+                <span className="min-w-0 flex-1 truncate">
                   {tag}
                   {v.count > 1 && <span className="ml-1.5 text-sub">{v.count}번</span>}
                 </span>
-                <span className="shrink-0">{won(v.amount)}</span>
+                <span className="shrink-0 text-sub">{Math.round((v.amount / amount) * 100)}%</span>
+                <span className="min-w-[5.5rem] shrink-0 text-right">{won(v.amount)}</span>
               </li>
             ))}
-          </ul>
+            </ul>
+            <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense', category: key })} className="btn-small -ml-2.5 mt-1">
+              <Plus size={16} /> {CATEGORIES[key].label} 쓰기
+            </button>
+          </div>
         )}
       </div>
     );
@@ -213,8 +279,17 @@ const Spending = ({ month, isCurrentMonth, summary, expenses, fixedExpenses, pai
 
   return (
     <Section title={`${name} 쓴 돈`} aside={<b className="text-lg font-bold">{won(summary.spent)}</b>}>
+      <p className="flex justify-between gap-3 border-b border-line pb-2 pt-3 text-sm">
+        <span className="font-semibold">생활비</span>
+        <span className="font-semibold">{won(summary.living)}</span>
+      </p>
       <div className="rows">{LIVING.map(row)}</div>
-      <p className="mt-5 border-b border-line pb-2 text-sm text-sub">생활비 한도에 안 들어가는 돈</p>
+      <p className="mt-5 flex justify-between gap-3 border-b border-line pb-2 text-sm">
+        <span>
+          <span className="font-semibold">사업비와 고정비</span> <span className="text-sub">한도에 안 들어가</span>
+        </span>
+        <span className="font-semibold">{won(summary.spent - summary.living)}</span>
+      </p>
       <div className="rows">{OUTSIDE.map(row)}</div>
     </Section>
   );
@@ -227,6 +302,7 @@ const FixedList = ({ fixedExpenses, paidFixedIds, onToggleFixedPaid, onAddFixedE
   const list = [...fixedExpenses].sort((a, b) => Number(isPaid(a)) - Number(isPaid(b)) || a.payment_day - b.payment_day);
   const unpaid = list.filter(f => !isPaid(f));
   const rest = unpaid.reduce((s, f) => s + f.amount, 0);
+  const all = list.reduce((s, f) => s + f.amount, 0);
 
   return (
     <Section
@@ -241,7 +317,20 @@ const FixedList = ({ fixedExpenses, paidFixedIds, onToggleFixedPaid, onAddFixedE
         <p className="py-6 text-sm text-sub">월세, 통신비처럼 매달 나가는 돈을 추가해 두면 낸 것만 체크하면 돼.</p>
       ) : (
         <>
-          <p className="pt-3 text-sm text-sub">{unpaid.length === 0 ? '이번 달 고정비는 다 냈어.' : `${unpaid.length}개 남음, ${won(rest)} 더 내야 해.`}</p>
+          <dl className="grid grid-cols-3 gap-2 border-b border-line py-3">
+            {(
+              [
+                ['한 달 합계', all],
+                [`낸 돈 ${list.length - unpaid.length}개`, all - rest],
+                [`남은 돈 ${unpaid.length}개`, rest],
+              ] as const
+            ).map(([label, amount]) => (
+              <div key={label}>
+                <dt className="text-xs text-sub">{label}</dt>
+                <dd className="mt-0.5 text-base font-semibold tracking-[-0.02em]">{won(amount)}</dd>
+              </div>
+            ))}
+          </dl>
           <ul className="rows mt-1">
             {list.map(f => {
               const paid = isPaid(f);
