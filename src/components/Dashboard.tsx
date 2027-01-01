@@ -19,7 +19,6 @@ interface DashboardProps {
   fixedExpenses: FixedExpense[];
   paidFixedIds: string[];
   onEntry: (target: EntryTarget) => void;
-  onOpenHistory: () => void;
   onToggleFixedPaid: (id: string, willBePaid: boolean) => void;
   onAddFixedExpense: (item: Omit<FixedExpense, 'id' | 'created_at'>) => void;
   onUpdateFixedExpense: (id: string, updates: Partial<FixedExpense>) => void;
@@ -114,7 +113,6 @@ export const Dashboard = (props: DashboardProps) => {
 
       <div className="space-y-11 pt-8 md:pt-0">
         {isCurrentMonth && <Today incomes={incomes} expenses={expenses} onEntry={onEntry} />}
-        <PastDays key={month} {...props} />
         <Spending {...props} name={name} />
         {isCurrentMonth && <FixedList {...props} />}
       </div>
@@ -124,28 +122,22 @@ export const Dashboard = (props: DashboardProps) => {
   );
 };
 
-// ───────── 하루 묶음 ─────────
-const byDay = (incomes: Income[], expenses: Expense[]) => {
-  const days = new Map<string, Item[]>();
-  const put = (item: Item) => days.set(item.date, [...(days.get(item.date) ?? []), item]);
-  incomes.forEach(i => put({ ...i, isExpense: false }));
-  expenses.forEach(e => put({ ...e, isExpense: true }));
-  days.forEach(list => list.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')));
-  return days;
-};
-const daySpent = (items: Item[]) => items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0);
-const dayNet = (items: Item[]) => items.reduce((s, i) => s + (i.isExpense ? 0 : i.amount), 0) - daySpent(items);
-
 // ───────── 오늘 ─────────
 const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 'expenses' | 'onEntry'>) => {
   const today = getLocalDateString();
-  const items = byDay(incomes, expenses).get(today) ?? [];
-  const net = dayNet(items);
+  const items: Item[] = [
+    ...incomes.map(i => ({ ...i, isExpense: false as const })),
+    ...expenses.map(e => ({ ...e, isExpense: true as const })),
+  ]
+    .filter(i => i.date === today)
+    .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  const spent = items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0);
+  const net = items.reduce((s, i) => s + (i.isExpense ? 0 : i.amount), 0) - spent;
   return (
     <Section title="오늘" aside={<span className="text-sm text-sub">{dayLabel(today)}</span>}>
       <p className="flex flex-wrap justify-between gap-x-3 border-b border-line py-3 text-base">
         <span>
-          오늘 쓴 돈 <b className="font-bold">{won(daySpent(items))}</b>
+          오늘 쓴 돈 <b className="font-bold">{won(spent)}</b>
         </span>
         <span>
           순수입 <b className={`font-bold ${net < 0 ? 'text-loss' : ''}`}>{signed(net)}원</b>
@@ -159,80 +151,6 @@ const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 
             <ItemRow key={item.id} item={item} onClick={() => onEntry({ mode: 'edit', item })} />
           ))}
         </div>
-      )}
-    </Section>
-  );
-};
-
-// ───────── 지난 기록: 하루에 한 줄, 누르면 그날 내역 ─────────
-const PastDays = ({ month, isCurrentMonth, incomes, expenses, onEntry, onOpenHistory }: DashboardProps) => {
-  const [count, setCount] = useState(7);
-  const [opened, setOpened] = useState<string | null>(null);
-  const today = getLocalDateString();
-  // 이번 달을 볼 때는 달이 바뀌어도 이어서 보이게 지난달 기록까지 함께 보여준다
-  const days = [...byDay(incomes, expenses).entries()]
-    .filter(([date]) => (isCurrentMonth ? date < today : date.startsWith(month)))
-    .sort(([a], [b]) => b.localeCompare(a));
-  if (days.length === 0) return null;
-
-  return (
-    <Section
-      title={isCurrentMonth ? '지난 기록' : `${monthNumber(month)}월 날짜별 기록`}
-      aside={
-        <button type="button" onClick={onOpenHistory} className="btn-small -mr-2.5">
-          전체 기록 보기
-        </button>
-      }
-    >
-      <div className="rows">
-        {days.slice(0, count).map(([date, items]) => {
-          const open = opened === date;
-          const net = dayNet(items);
-          return (
-            <div key={date}>
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setOpened(open ? null : date)}
-                className="-mx-2 flex min-h-[64px] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-150 hover:bg-wash"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block text-base font-medium">{dayLabel(date)}</span>
-                  <span className="block text-xs text-sub">{items.length}건</span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block text-base">
-                    쓴 돈 <b className="font-semibold">{won(daySpent(items))}</b>
-                  </span>
-                  <span className={`block text-xs ${net < 0 ? 'text-loss' : 'text-sub'}`}>순수입 {signed(net)}원</span>
-                </span>
-                <ChevronDown size={18} className={`shrink-0 text-sub transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden />
-              </button>
-              {open && (
-                <div className="mb-4 border-l-2 border-ink pl-4">
-                  <div className="rows">
-                    {items.map(item => (
-                      <ItemRow key={item.id} item={item} onClick={() => onEntry({ mode: 'edit', item })} />
-                    ))}
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'expense', date })}>
-                      이날 지출 쓰기
-                    </button>
-                    <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'income', date })}>
-                      이날 수입 쓰기
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {days.length > count && (
-        <button type="button" onClick={() => setCount(c => c + 14)} className="btn-line mt-3 w-full">
-          지난 날짜 더 보기
-        </button>
       )}
     </Section>
   );

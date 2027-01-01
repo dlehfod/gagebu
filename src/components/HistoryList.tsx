@@ -1,13 +1,11 @@
-import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ChevronDown, X } from 'lucide-react';
 import { CATEGORIES, getLocalDateString, type Expense, type ExpenseCategory, type Income } from '../types';
 import { dayLabel, daysInMonth, inMan, monthNumber, netByDate, plain, signed, won, type MonthSummary } from '../lib/calc';
 import { ItemRow, MonthNav, type Item } from './ui';
 import type { EntryTarget } from './EntrySheet';
 
 interface HistoryListProps {
-  /** 홈의 '전체 기록 보기'로 들어오면 모든 달을 이어서 보여준다 */
-  startAllTime: boolean;
   month: string;
   isCurrentMonth: boolean;
   onMoveMonth: (by: number) => void;
@@ -24,7 +22,6 @@ const FILTERS: Filter[] = ['all', 'expense', 'income', 'food', 'entertainment', 
 const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'expense' ? '지출' : f === 'income' ? '수입' : CATEGORIES[f].label);
 
 export const HistoryList = ({
-  startAllTime,
   month,
   isCurrentMonth,
   onMoveMonth,
@@ -37,15 +34,21 @@ export const HistoryList = ({
 }: HistoryListProps) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [day, setDay] = useState<string | null>(null);
-  const [allTime, setAllTime] = useState(startAllTime);
+  const [allTime, setAllTime] = useState(false);
   const [calendarShows, setCalendarShows] = useState<'net' | 'spent'>('net');
+  // 폰에서는 날짜별 기록이 먼저 보이고, 달력은 눌러서 편다 (PC는 늘 나란히)
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   const today = getLocalDateString();
   const daily = useMemo(() => netByDate(incomes, expenses), [incomes, expenses]);
   // 날짜별 쓴 돈은 마이너스로 (netByDate에서 수입만 뺀 것)
   const dailySpent = useMemo(() => netByDate([], expenses), [expenses]);
 
-  const inRange = (date: string) => (allTime ? true : day ? date === day : date.startsWith(month));
+  // 날짜나 분류를 안 골랐으면 하루에 한 줄씩. 이번 달이면 지난달 기록까지 이어서 보여준다
+  const byDay = filter === 'all' && !day;
+  const goesBack = byDay && isCurrentMonth && !allTime;
+
+  const inRange = (date: string) => (allTime ? true : day ? date === day : date.startsWith(month) || (goesBack && date < month));
   const items: Item[] = [
     ...incomes.map(i => ({ ...i, isExpense: false as const })),
     ...expenses.map(e => ({ ...e, isExpense: true as const })),
@@ -72,6 +75,30 @@ export const HistoryList = ({
     setDay(null);
     onMoveMonth(by);
   };
+
+  const yearAgo = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
+  const dateTitle = (date: string) => (
+    <>
+      {(allTime ? !date.startsWith(today.slice(0, 4)) : date <= yearAgo) ? `${date.slice(0, 4)}년 ` : ''}
+      {dayLabel(date)}
+      {date === today && <span className="ml-1.5 text-sub">오늘</span>}
+    </>
+  );
+  const renderItem = (item: Item) => (
+    <ItemRow
+      key={item.id}
+      item={item}
+      onClick={() => onEntry({ mode: 'edit', item })}
+      action={
+        item.isExpense &&
+        item.is_pending && (
+          <button type="button" onClick={() => onToggleExpensePending(item.id, false)} className="chip ml-1 shrink-0">
+            냈음
+          </button>
+        )
+      }
+    />
+  );
 
   return (
     <div className="pb-28 pt-2 md:grid md:grid-cols-[400px_minmax(0,1fr)] md:gap-12 md:pb-16 md:pt-0">
@@ -106,29 +133,36 @@ export const HistoryList = ({
                 </div>
               )}
             </dl>
-            <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-wash p-1" role="group" aria-label="달력에 보여줄 금액">
-              {(
-                [
+            <Segments
+              className="mt-4 md:hidden"
+              label="보는 방법"
+              value={calendarOpen ? 'calendar' : 'list'}
+              options={[
+                ['list', '날짜별 기록'],
+                ['calendar', '달력'],
+              ]}
+              onPick={v => {
+                setCalendarOpen(v === 'calendar');
+                setDay(null);
+              }}
+            />
+            <div className={calendarOpen ? '' : 'hidden md:block'}>
+              <Segments
+                className="mt-4"
+                label="달력에 보여줄 금액"
+                value={calendarShows}
+                options={[
                   ['net', '하루 순수입'],
                   ['spent', '하루 쓴 돈'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={calendarShows === key}
-                  onClick={() => setCalendarShows(key)}
-                  className={`h-11 rounded-lg text-sm font-semibold transition-colors duration-150 ${calendarShows === key ? 'bg-ink text-white' : 'text-sub hover:text-ink'}`}
-                >
-                  {label}
-                </button>
-              ))}
+                ]}
+                onPick={setCalendarShows}
+              />
+              <Calendar month={month} spentOnly={calendarShows === 'spent'} daily={calendarShows === 'spent' ? dailySpent : daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
+              <p className="mt-2 text-xs text-sub">
+                만 원 단위야. 날짜를 누르면 그날 기록만 보여.
+                {summary.paidFixed > 0 && ` 체크한 고정비 ${won(summary.paidFixed)}은 날짜가 없어서 위 합계에만 들어가.`}
+              </p>
             </div>
-            <Calendar month={month} spentOnly={calendarShows === 'spent'} daily={calendarShows === 'spent' ? dailySpent : daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
-            <p className="mt-2 text-xs text-sub">
-              만 원 단위야. 날짜를 누르면 그날 기록만 보여.
-              {summary.paidFixed > 0 && ` 체크한 고정비 ${won(summary.paidFixed)}은 날짜가 없어서 위 합계에만 들어가.`}
-            </p>
           </>
         )}
 
@@ -155,7 +189,7 @@ export const HistoryList = ({
 
         <div className="mt-4 flex min-h-11 flex-wrap items-center justify-between gap-x-3 border-b border-ink">
           <h2 className="flex items-center gap-1 text-lg font-bold tracking-[-0.02em]">
-            {allTime ? '전체 기간' : day ? dayLabel(day) : `${monthNumber(month)}월 내역`}
+            {allTime ? '전체 기간' : day ? dayLabel(day) : goesBack ? '날짜별 기록' : `${monthNumber(month)}월 내역`}
             {day && (
               <button type="button" onClick={() => setDay(null)} aria-label="날짜 선택 풀기" className="grid h-11 w-11 place-items-center rounded-lg hover:bg-wash">
                 <X size={18} />
@@ -180,46 +214,128 @@ export const HistoryList = ({
           <p className="py-8 text-sm text-sub">
             {filter === 'all' ? '여기에 쓴 기록이 아직 없어.' : `${filterLabel(filter)} 기록이 없어.`}
           </p>
+        ) : byDay ? (
+          <DayRows
+            key={allTime ? 'all' : month}
+            days={[...groups.entries()]}
+            title={dateTitle}
+            spentOn={date => -(dailySpent[date] ?? 0)}
+            netOn={date => daily[date] ?? 0}
+            renderItem={renderItem}
+            onEntry={onEntry}
+          />
         ) : (
           [...groups.entries()].map(([date, list]) => (
             <div key={date} className="mt-5">
-              {!day && (
-                <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-                  <h3 className="font-semibold">
-                    {allTime && !date.startsWith(today.slice(0, 4)) ? `${date.slice(0, 4)}년 ` : ''}
-                    {dayLabel(date)}
-                    {date === today && <span className="ml-1.5 text-sub">오늘</span>}
-                  </h3>
-                  {filter === 'all' && (
-                    <span className="flex shrink-0 gap-3">
-                      <span className="text-sub">쓴 돈 {plain(-(dailySpent[date] ?? 0))}</span>
-                      <span className={`font-semibold ${(daily[date] ?? 0) < 0 ? 'text-loss' : ''}`}>{signed(daily[date] ?? 0)}</span>
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="rows mt-1">
-                {list.map(item => (
-                  <ItemRow
-                    key={item.id}
-                    item={item}
-                    onClick={() => onEntry({ mode: 'edit', item })}
-                    action={
-                      item.isExpense &&
-                      item.is_pending && (
-                        <button type="button" onClick={() => onToggleExpensePending(item.id, false)} className="chip ml-1 shrink-0">
-                          냈음
-                        </button>
-                      )
-                    }
-                  />
-                ))}
-              </div>
+              {!day && <h3 className="text-sm font-semibold">{dateTitle(date)}</h3>}
+              <div className="rows mt-1">{list.map(renderItem)}</div>
             </div>
           ))
         )}
       </div>
     </div>
+  );
+};
+
+// ───────── 둘 중 하나 고르기 ─────────
+const Segments = <T extends string>({
+  className,
+  label,
+  value,
+  options,
+  onPick,
+}: {
+  className: string;
+  label: string;
+  value: T;
+  options: [T, string][];
+  onPick: (v: T) => void;
+}) => (
+  <div className={`grid grid-cols-2 gap-1 rounded-xl bg-wash p-1 ${className}`} role="group" aria-label={label}>
+    {options.map(([key, text]) => (
+      <button
+        key={key}
+        type="button"
+        aria-pressed={value === key}
+        onClick={() => onPick(key)}
+        className={`h-11 rounded-lg text-sm font-semibold transition-colors duration-150 ${value === key ? 'bg-ink text-white' : 'text-sub hover:text-ink'}`}
+      >
+        {text}
+      </button>
+    ))}
+  </div>
+);
+
+// ───────── 날짜별 기록: 하루에 한 줄, 누르면 그날 내역 ─────────
+const DayRows = ({
+  days,
+  title,
+  spentOn,
+  netOn,
+  renderItem,
+  onEntry,
+}: {
+  days: [string, Item[]][];
+  title: (date: string) => ReactNode;
+  spentOn: (date: string) => number;
+  netOn: (date: string) => number;
+  renderItem: (item: Item) => ReactNode;
+  onEntry: (target: EntryTarget) => void;
+}) => {
+  const [count, setCount] = useState(14);
+  const [opened, setOpened] = useState<string | null>(null);
+  return (
+    <>
+      <div className="rows">
+        {days.slice(0, count).map(([date, items]) => {
+          const open = opened === date;
+          const net = netOn(date);
+          const pending = items.filter(i => i.isExpense && i.is_pending).length;
+          return (
+            <div key={date}>
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpened(open ? null : date)}
+                className="-mx-2 flex min-h-[64px] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-150 hover:bg-wash"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-medium">{title(date)}</span>
+                  <span className="block text-xs text-sub">
+                    {items.length}건{pending > 0 && `, 아직 안 낸 돈 ${pending}건`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-base">
+                    쓴 돈 <b className="font-semibold">{won(spentOn(date))}</b>
+                  </span>
+                  <span className={`block text-xs ${net < 0 ? 'text-loss' : 'text-sub'}`}>순수입 {signed(net)}원</span>
+                </span>
+                <ChevronDown size={18} className={`shrink-0 text-sub transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden />
+              </button>
+              {open && (
+                <div className="mb-4 border-l-2 border-ink pl-4">
+                  <div className="rows">{items.map(renderItem)}</div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'expense', date })}>
+                      이날 지출 쓰기
+                    </button>
+                    <button type="button" className="chip" onClick={() => onEntry({ mode: 'add', kind: 'income', date })}>
+                      이날 수입 쓰기
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {days.length > count && (
+        <button type="button" onClick={() => setCount(c => c + 14)} className="btn-line mt-3 w-full">
+          지난 날짜 더 보기
+        </button>
+      )}
+    </>
   );
 };
 
