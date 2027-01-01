@@ -42,6 +42,7 @@ export function App() {
   }, []);
 
   const [activeTab, setActiveTab] = useState<Tab>('home');
+  const [historyAllTime, setHistoryAllTime] = useState(false);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -392,7 +393,8 @@ export function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', onHome ? (inRed ? '#C4122F' : '#14161A') : '#FFFFFF');
   }, [onHome, inRed]);
 
-  const go = (tab: Tab) => {
+  const go = (tab: Tab, allTime = false) => {
+    setHistoryAllTime(allTime);
     setActiveTab(tab);
     window.scrollTo(0, 0);
   };
@@ -454,6 +456,7 @@ export function App() {
             fixedExpenses={fixedExpenses}
             paidFixedIds={paidFixedIds}
             onEntry={setEntry}
+            onOpenHistory={() => go('history', isCurrentMonth)}
             onToggleFixedPaid={(id, paid) => attempt(() => handleToggleFixedPaid(id, paid))}
             onAddFixedExpense={item => attempt(() => handleAddFixedExpense(item))}
             onUpdateFixedExpense={(id, updates) => attempt(() => handleUpdateFixedExpense(id, updates))}
@@ -464,6 +467,7 @@ export function App() {
 
         {activeTab === 'history' && (
           <HistoryList
+            startAllTime={historyAllTime}
             {...monthProps}
             incomes={incomes}
             expenses={viewExpenses}

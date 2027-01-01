@@ -6,6 +6,8 @@ import { ItemRow, MonthNav, type Item } from './ui';
 import type { EntryTarget } from './EntrySheet';
 
 interface HistoryListProps {
+  /** 홈의 '전체 기록 보기'로 들어오면 모든 달을 이어서 보여준다 */
+  startAllTime: boolean;
   month: string;
   isCurrentMonth: boolean;
   onMoveMonth: (by: number) => void;
@@ -22,6 +24,7 @@ const FILTERS: Filter[] = ['all', 'expense', 'income', 'food', 'entertainment', 
 const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'expense' ? '지출' : f === 'income' ? '수입' : CATEGORIES[f].label);
 
 export const HistoryList = ({
+  startAllTime,
   month,
   isCurrentMonth,
   onMoveMonth,
@@ -34,10 +37,13 @@ export const HistoryList = ({
 }: HistoryListProps) => {
   const [filter, setFilter] = useState<Filter>('all');
   const [day, setDay] = useState<string | null>(null);
-  const [allTime, setAllTime] = useState(false);
+  const [allTime, setAllTime] = useState(startAllTime);
+  const [calendarShows, setCalendarShows] = useState<'net' | 'spent'>('net');
 
   const today = getLocalDateString();
   const daily = useMemo(() => netByDate(incomes, expenses), [incomes, expenses]);
+  // 날짜별 쓴 돈은 마이너스로 (netByDate에서 수입만 뺀 것)
+  const dailySpent = useMemo(() => netByDate([], expenses), [expenses]);
 
   const inRange = (date: string) => (allTime ? true : day ? date === day : date.startsWith(month));
   const items: Item[] = [
@@ -100,9 +106,27 @@ export const HistoryList = ({
                 </div>
               )}
             </dl>
-            <Calendar month={month} daily={daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
+            <div className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-wash p-1" role="group" aria-label="달력에 보여줄 금액">
+              {(
+                [
+                  ['net', '하루 순수입'],
+                  ['spent', '하루 쓴 돈'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={calendarShows === key}
+                  onClick={() => setCalendarShows(key)}
+                  className={`h-11 rounded-lg text-sm font-semibold transition-colors duration-150 ${calendarShows === key ? 'bg-ink text-white' : 'text-sub hover:text-ink'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <Calendar month={month} spentOnly={calendarShows === 'spent'} daily={calendarShows === 'spent' ? dailySpent : daily} today={today} selected={day} onSelect={d => setDay(d === day ? null : d)} />
             <p className="mt-2 text-xs text-sub">
-              날짜별 순수입, 만 원 단위.
+              만 원 단위야. 날짜를 누르면 그날 기록만 보여.
               {summary.paidFixed > 0 && ` 체크한 고정비 ${won(summary.paidFixed)}은 날짜가 없어서 위 합계에만 들어가.`}
             </p>
           </>
@@ -160,13 +184,18 @@ export const HistoryList = ({
           [...groups.entries()].map(([date, list]) => (
             <div key={date} className="mt-5">
               {!day && (
-                <div className="flex items-baseline justify-between gap-3 text-sm">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
                   <h3 className="font-semibold">
                     {allTime && !date.startsWith(today.slice(0, 4)) ? `${date.slice(0, 4)}년 ` : ''}
                     {dayLabel(date)}
                     {date === today && <span className="ml-1.5 text-sub">오늘</span>}
                   </h3>
-                  {filter === 'all' && <span className={`font-semibold ${(daily[date] ?? 0) < 0 ? 'text-loss' : ''}`}>{signed(daily[date] ?? 0)}</span>}
+                  {filter === 'all' && (
+                    <span className="flex shrink-0 gap-3">
+                      <span className="text-sub">쓴 돈 {plain(-(dailySpent[date] ?? 0))}</span>
+                      <span className={`font-semibold ${(daily[date] ?? 0) < 0 ? 'text-loss' : ''}`}>{signed(daily[date] ?? 0)}</span>
+                    </span>
+                  )}
                 </div>
               )}
               <div className="rows mt-1">
@@ -197,12 +226,14 @@ export const HistoryList = ({
 // ───────── 달력: 칸마다 그날 순수입 ─────────
 const Calendar = ({
   month,
+  spentOnly,
   daily,
   today,
   selected,
   onSelect,
 }: {
   month: string;
+  spentOnly: boolean;
   daily: Record<string, number>;
   today: string;
   selected: string | null;
@@ -230,13 +261,13 @@ const Calendar = ({
             type="button"
             disabled={date > today && net === undefined}
             aria-pressed={on}
-            aria-label={`${dayLabel(date)}${net === undefined ? ', 기록 없음' : `, 순수입 ${won(net)}`}`}
+            aria-label={`${dayLabel(date)}${net === undefined ? ', 기록 없음' : `, ${spentOnly ? `쓴 돈 ${won(-net)}` : `순수입 ${won(net)}`}`}`}
             onClick={() => onSelect(date)}
             className={`flex h-[52px] flex-col items-center justify-center rounded-lg transition-colors duration-150 disabled:text-sub/60 ${on ? 'bg-ink text-white' : 'enabled:hover:bg-wash'}`}
           >
             <span className={`text-sm leading-5 ${date === today ? 'font-extrabold underline decoration-2 underline-offset-2' : ''}`}>{Number(date.slice(8))}</span>
-            <span className={`h-4 text-[0.6875rem] font-semibold leading-4 tracking-[-0.02em] ${!on && (net ?? 0) < 0 ? 'text-loss' : ''}`}>
-              {net === undefined ? '' : inMan(net)}
+            <span className={`h-4 text-[0.6875rem] font-semibold leading-4 tracking-[-0.02em] ${!on && !spentOnly && (net ?? 0) < 0 ? 'text-loss' : ''}`}>
+              {net === undefined ? '' : spentOnly ? inMan(net).replace('−', '') : inMan(net)}
             </span>
           </button>
         );
