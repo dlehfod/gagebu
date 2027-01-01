@@ -59,6 +59,9 @@ export const HistoryList = ({
 
   const groups = new Map<string, Item[]>();
   items.forEach(i => groups.set(i.date, [...(groups.get(i.date) ?? []), i]));
+  // 오늘은 기록이 없어도 줄이 있어야 거기서 바로 쓸 수 있다
+  if (goesBack && !groups.has(today)) groups.set(today, []);
+  const days = [...groups.entries()].sort(([a], [b]) => b.localeCompare(a));
 
   // 분류를 골랐을 때만 그 분류의 합계를 보여준다 (수입 합계는 보여주지 않음)
   const filteredSpent =
@@ -68,8 +71,6 @@ export const HistoryList = ({
 
   // 적어 뒀지만 아직 안 낸 돈 (순수입에서 안 뺀 것)
   const pendingTotal = expenses.reduce((s, e) => s + (e.is_pending && e.date.startsWith(month) ? e.amount : 0), 0);
-
-  const newDate = day ?? (isCurrentMonth || allTime ? today : `${month}-01`);
 
   const move = (by: number) => {
     setDay(null);
@@ -198,12 +199,12 @@ export const HistoryList = ({
           </h2>
           {filteredSpent !== null ? (
             <b className="text-base font-bold">{won(filteredSpent)}</b>
-          ) : (
+          ) : day && (
             <span className="-mr-2.5 flex">
-              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: newDate })}>
+              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: day })}>
                 지출 쓰기
               </button>
-              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'income', date: newDate })}>
+              <button type="button" className="btn-small" onClick={() => onEntry({ mode: 'add', kind: 'income', date: day })}>
                 수입 쓰기
               </button>
             </span>
@@ -217,7 +218,7 @@ export const HistoryList = ({
         ) : byDay ? (
           <DayRows
             key={allTime ? 'all' : month}
-            days={[...groups.entries()]}
+            days={days}
             title={dateTitle}
             spentOn={date => -(dailySpent[date] ?? 0)}
             netOn={date => daily[date] ?? 0}
@@ -225,7 +226,7 @@ export const HistoryList = ({
             onEntry={onEntry}
           />
         ) : (
-          [...groups.entries()].map(([date, list]) => (
+          days.map(([date, list]) => (
             <div key={date} className="mt-5">
               {!day && <h3 className="text-sm font-semibold">{dateTitle(date)}</h3>}
               <div className="rows mt-1">{list.map(renderItem)}</div>
@@ -302,7 +303,7 @@ const DayRows = ({
                 <span className="min-w-0 flex-1">
                   <span className="block text-base font-medium">{title(date)}</span>
                   <span className="block text-xs text-sub">
-                    {items.length}건{pending > 0 && `, 아직 안 낸 돈 ${pending}건`}
+                    {items.length > 0 ? `${items.length}건` : '아직 쓴 기록 없음'}{pending > 0 && `, 아직 안 낸 돈 ${pending}건`}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">

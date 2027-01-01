@@ -435,7 +435,8 @@ export function App() {
             </button>
           ))}
         </nav>
-        {!onHome && (
+        {/* 홈과 내역에는 쓰는 자리가 따로 있다 */}
+        {!onHome && activeTab !== 'history' && (
           <button type="button" onClick={() => setEntry({ mode: 'add', kind: 'expense' })} className="btn-small -mr-2.5 md:hidden">
             <Plus size={17} /> 쓰기
           </button>
