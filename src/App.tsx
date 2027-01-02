@@ -456,7 +456,6 @@ export function App() {
             loading={loading}
             incomes={incomes}
             expenses={viewExpenses}
-            netWorth={currentNetWorth}
             settings={settings}
             fixedExpenses={fixedExpenses}
             paidFixedIds={paidFixedIds}
@@ -465,7 +464,6 @@ export function App() {
             onAddFixedExpense={item => attempt(() => handleAddFixedExpense(item))}
             onUpdateFixedExpense={(id, updates) => attempt(() => handleUpdateFixedExpense(id, updates))}
             onDeleteFixedExpense={id => attempt(() => handleDeleteFixedExpense(id))}
-            onUpdateNetWorth={amount => attempt(() => handleDirectUpdateNetWorth(amount))}
             onOpenHistory={() => go('history')}
             onDownload={download}
           />
@@ -490,6 +488,7 @@ export function App() {
             onUpdateAsset={(id, updates) => attempt(() => handleUpdateAsset(id, updates))}
             onDeleteAsset={id => attempt(() => handleDeleteAsset(id))}
             onSetDefaultAsset={handleSetDefaultAsset}
+            onUpdateNetWorth={amount => attempt(() => handleDirectUpdateNetWorth(amount))}
           />
         )}
 

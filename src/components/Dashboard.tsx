@@ -17,7 +17,6 @@ interface DashboardProps {
   summary: MonthSummary;
   incomes: Income[];
   expenses: Expense[];
-  netWorth: number;
   settings: Settings;
   fixedExpenses: FixedExpense[];
   paidFixedIds: string[];
@@ -26,15 +25,13 @@ interface DashboardProps {
   onAddFixedExpense: (item: Omit<FixedExpense, 'id' | 'created_at'>) => void;
   onUpdateFixedExpense: (id: string, updates: Partial<FixedExpense>) => void;
   onDeleteFixedExpense: (id: string) => void;
-  onUpdateNetWorth: (amount: number) => void;
   onOpenHistory: () => void;
   onDownload: () => void;
 }
 
-// 칸 순서: 달 → 순수입 → 총지출·남은 생활비 → 전재산 → 오늘 수입·오늘 쓴 돈 → 지출 분류 → 고정비 → 날짜별 내역
+// 칸 순서: 달 → 순수입 → 총지출·남은 생활비 → 오늘 수입·오늘 쓴 돈 → 지출 분류 → 고정비 → 날짜별 내역
 export const Dashboard = (props: DashboardProps) => {
-  const { loading, month, isCurrentMonth, summary, incomes, expenses, netWorth, settings, onEntry, onOpenHistory } = props;
-  const [editingWorth, setEditingWorth] = useState(false);
+  const { loading, month, isCurrentMonth, summary, incomes, expenses, settings, onEntry, onOpenHistory } = props;
 
   const m = monthNumber(month);
   const name = isCurrentMonth ? '이번 달' : `${m}월`;
@@ -90,21 +87,7 @@ export const Dashboard = (props: DashboardProps) => {
         </div>
       </dl>
 
-      {/* 전재산 */}
-      <div className="mt-4 rounded-2xl border border-ink px-4 pb-3.5 pt-1.5 md:px-6 md:pb-5 md:pt-3">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-base font-bold">전재산</p>
-          <button type="button" onClick={() => setEditingWorth(true)} className="btn-small -mr-2">
-            <Pencil size={15} aria-hidden /> 고치기
-          </button>
-        </div>
-        <p className="min-h-9 whitespace-nowrap text-[1.625rem] font-extrabold leading-9 tracking-[-0.03em]">
-          {loading ? '' : plain(netWorth)}
-          <span className="ml-0.5 text-base font-semibold tracking-normal">{loading ? '' : '원'}</span>
-        </p>
-      </div>
-
-      <div className="mt-6 space-y-11">
+      <div className="mt-5 space-y-11">
         {isCurrentMonth && <Today incomes={incomes} expenses={expenses} onEntry={onEntry} />}
         <Spending {...props} name={name} limit={limit} />
         {isCurrentMonth && <FixedList {...props} />}
@@ -119,8 +102,6 @@ export const Dashboard = (props: DashboardProps) => {
           </span>
         </button>
       </div>
-
-      <WorthSheet open={editingWorth} current={netWorth} onClose={() => setEditingWorth(false)} onSave={props.onUpdateNetWorth} />
     </div>
   );
 };
@@ -448,36 +429,6 @@ const FixedForm = ({
           {item ? '고친 내용 저장' : '고정비 추가'}
         </button>
       </div>
-    </form>
-  );
-};
-
-// ───────── 전재산 ─────────
-const WorthSheet = ({ open, current, onClose, onSave }: { open: boolean; current: number; onClose: () => void; onSave: (n: number) => void }) => (
-  <Sheet open={open} onClose={onClose} title="전재산 고치기">
-    {open && <WorthForm current={current} onClose={onClose} onSave={onSave} />}
-  </Sheet>
-);
-
-const WorthForm = ({ current, onClose, onSave }: { current: number; onClose: () => void; onSave: (n: number) => void }) => {
-  const [amount, setAmount] = useState(String(Math.max(current, 0)));
-  return (
-    <form
-      className="space-y-5"
-      onSubmit={e => {
-        e.preventDefault();
-        onSave(Number(amount || 0));
-        onClose();
-      }}
-    >
-      <div>
-        <span className="mb-1.5 block text-sm font-semibold">지금 실제로 가진 돈</span>
-        <MoneyInput label="전재산" value={amount} onChange={setAmount} autoFocus />
-        <p className="mt-2 text-sm text-sub">통장 잔고와 다르면 여기서 맞춰. 차이는 기본 통장에 반영돼.</p>
-      </div>
-      <button type="submit" className="btn-ink w-full">
-        저장
-      </button>
     </form>
   );
 };

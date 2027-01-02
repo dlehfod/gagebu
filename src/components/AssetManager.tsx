@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Asset } from '../types';
 import { plain, won } from '../lib/calc';
 import { Field, MoneyInput, Section, Sheet } from './ui';
@@ -12,10 +12,12 @@ interface AssetManagerProps {
   onUpdateAsset: (id: string, updates: Partial<Asset>) => void;
   onDeleteAsset: (id: string) => void;
   onSetDefaultAsset: (id: string) => void;
+  onUpdateNetWorth: (amount: number) => void;
 }
 
-export const AssetManager = ({ assets, defaultAssetId, netWorth, onAddAsset, onUpdateAsset, onDeleteAsset, onSetDefaultAsset }: AssetManagerProps) => {
+export const AssetManager = ({ assets, defaultAssetId, netWorth, onAddAsset, onUpdateAsset, onDeleteAsset, onSetDefaultAsset, onUpdateNetWorth }: AssetManagerProps) => {
   const [adding, setAdding] = useState(false);
+  const [editingWorth, setEditingWorth] = useState(false);
   const owned = assets.filter(a => a.type === 'asset');
   const debts = assets.filter(a => a.type === 'debt');
   const debtTotal = debts.reduce((s, a) => s + a.amount, 0);
@@ -51,7 +53,12 @@ export const AssetManager = ({ assets, defaultAssetId, netWorth, onAddAsset, onU
   return (
     <div className="mx-auto max-w-xl space-y-11 pb-28 pt-4 md:pb-16 md:pt-0">
       <div>
-        <p className="text-base font-semibold">전재산</p>
+        <div className="flex min-h-11 items-center justify-between gap-3">
+          <p className="text-base font-semibold">전재산</p>
+          <button type="button" onClick={() => setEditingWorth(true)} className="btn-small -mr-2.5">
+            <Pencil size={15} aria-hidden /> 고치기
+          </button>
+        </div>
         <p className={`final-total mt-1 text-[2.25rem] leading-tight ${netWorth < 0 ? 'text-loss' : ''}`}>
           {plain(netWorth)}
           <span className="ml-1 text-lg font-semibold tracking-normal">원</span>
@@ -90,6 +97,8 @@ export const AssetManager = ({ assets, defaultAssetId, netWorth, onAddAsset, onU
           <ul className="rows">{debts.map(row)}</ul>
         </Section>
       )}
+
+      <WorthSheet open={editingWorth} current={netWorth} onClose={() => setEditingWorth(false)} onSave={onUpdateNetWorth} />
 
       <Sheet open={adding} onClose={() => setAdding(false)} title="통장·빚 추가">
         {adding && (
@@ -150,6 +159,36 @@ const AssetForm = ({ onSave }: { onSave: (v: Omit<Asset, 'id' | 'updated_at'>) =
       </div>
       <button type="submit" disabled={!ok} className="btn-ink w-full">
         추가
+      </button>
+    </form>
+  );
+};
+
+// ───────── 전재산 ─────────
+const WorthSheet = ({ open, current, onClose, onSave }: { open: boolean; current: number; onClose: () => void; onSave: (n: number) => void }) => (
+  <Sheet open={open} onClose={onClose} title="전재산 고치기">
+    {open && <WorthForm current={current} onClose={onClose} onSave={onSave} />}
+  </Sheet>
+);
+
+const WorthForm = ({ current, onClose, onSave }: { current: number; onClose: () => void; onSave: (n: number) => void }) => {
+  const [amount, setAmount] = useState(String(Math.max(current, 0)));
+  return (
+    <form
+      className="space-y-5"
+      onSubmit={e => {
+        e.preventDefault();
+        onSave(Number(amount || 0));
+        onClose();
+      }}
+    >
+      <div>
+        <span className="mb-1.5 block text-sm font-semibold">지금 실제로 가진 돈</span>
+        <MoneyInput label="전재산" value={amount} onChange={setAmount} autoFocus />
+        <p className="mt-2 text-sm text-sub">통장 잔고와 다르면 여기서 맞춰. 차이는 기본 통장에 반영돼.</p>
+      </div>
+      <button type="submit" className="btn-ink w-full">
+        저장
       </button>
     </form>
   );
