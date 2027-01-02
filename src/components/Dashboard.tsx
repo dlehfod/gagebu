@@ -31,7 +31,7 @@ interface DashboardProps {
   onDownload: () => void;
 }
 
-// 칸 순서: 달 → 전재산 → 이번 달 요약 → 오늘 수입·오늘 쓴 돈 → 지출 분류 → 고정비 → 날짜별 내역
+// 칸 순서: 달 → 순수입 → 총지출·남은 생활비 → 전재산 → 오늘 수입·오늘 쓴 돈 → 지출 분류 → 고정비 → 날짜별 내역
 export const Dashboard = (props: DashboardProps) => {
   const { loading, month, isCurrentMonth, summary, incomes, expenses, netWorth, settings, onEntry, onOpenHistory } = props;
   const [editingWorth, setEditingWorth] = useState(false);
@@ -41,42 +41,40 @@ export const Dashboard = (props: DashboardProps) => {
   const inRed = summary.net < 0;
   const limit = settings.monthly_discretionary_limit || 1000000;
   const left = limit - summary.living;
-  const worthText = plain(netWorth);
+  const netText = plain(summary.net);
 
   return (
-    <div className="mx-auto max-w-[680px] pb-28 md:pb-16">
-      <div className="relative">
-        <MonthNav month={month} onMove={props.onMoveMonth} onReset={props.onResetMonth} isCurrent={isCurrentMonth} />
-        {isCurrentMonth && (
-          <button type="button" onClick={props.onDownload} aria-label="AI 분석용으로 전체 기록 받기" className="btn-small absolute -right-2.5 top-0">
-            <Download size={16} aria-hidden /> 기록 받기
-          </button>
-        )}
-      </div>
-
-      {/* 전재산 */}
-      <div className="mt-2 rounded-2xl bg-ink px-5 pb-5 pt-3 text-white md:px-7 md:pb-7 md:pt-5">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-base font-semibold">전재산</p>
-          <button
-            type="button"
-            onClick={() => setEditingWorth(true)}
-            className="-mr-2.5 inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold transition-colors duration-150 hover:bg-white/15"
-          >
-            <Pencil size={15} aria-hidden /> 고치기
-          </button>
+    <div className="mx-auto pb-28 md:max-w-[680px] md:pb-16">
+      {/* 맨 위: 순수입. 흑자면 검정, 적자면 빨강. 폰에서는 화면 끝까지 채운다 */}
+      <div className={`-mx-5 -mt-px px-5 pb-6 text-white transition-colors duration-300 md:mx-0 md:mt-0 md:rounded-2xl md:px-7 md:pb-7 md:pt-4 ${inRed ? 'bg-loss' : 'bg-ink'}`}>
+        <div className="relative">
+          <MonthNav month={month} onMove={props.onMoveMonth} onReset={props.onResetMonth} isCurrent={isCurrentMonth} onDark />
+          {isCurrentMonth && (
+            <button
+              type="button"
+              onClick={props.onDownload}
+              aria-label="AI 분석용으로 전체 기록 받기"
+              className="absolute -right-2.5 top-0 inline-flex h-11 items-center gap-1 rounded-lg px-2.5 text-sm font-semibold transition-colors duration-150 hover:bg-white/15"
+            >
+              <Download size={16} aria-hidden /> 기록 받기
+            </button>
+          )}
         </div>
+        <p className="mt-4 text-base font-semibold">{name} 순수입</p>
         {loading ? (
-          <div className="h-12 w-52 animate-pulse rounded-lg bg-white/15" />
+          <div className="mt-2 h-12 w-52 animate-pulse rounded-lg bg-white/15" />
         ) : (
-          <p className={`whitespace-nowrap font-extrabold leading-tight tracking-[-0.03em] ${worthText.length > 11 ? 'text-[clamp(1.5rem,8vw,2.125rem)]' : 'text-[clamp(1.875rem,9.5vw,2.625rem)]'}`}>
-            {worthText}
+          <p className={`final-total mt-1.5 whitespace-nowrap leading-tight ${netText.length > 10 ? 'text-[clamp(1.75rem,9vw,2.375rem)]' : 'text-[clamp(2.125rem,11vw,2.875rem)]'}`}>
+            {netText}
             <span className="ml-1 text-xl font-semibold tracking-normal">원</span>
           </p>
         )}
+        <p className="mt-3 text-sm">
+          {summary.fixedKnown ? '사업비, 고정비, 생활비까지 다 뺀 돈' : `이 기기에는 ${m}월 고정비 체크 기록이 없어서, 고정비 목록은 안 뺀 금액`}
+        </p>
       </div>
 
-      {/* 이번 달 요약: 총지출, 남은 생활비, 그리고 순수입. 번 돈 합계는 보여주지 않는다 */}
+      {/* 이번 달 요약: 총지출, 남은 생활비. 번 돈 합계는 보여주지 않는다 */}
       <dl className="mt-5 grid grid-cols-2" aria-busy={loading}>
         <div className="min-w-0 pr-3">
           <dt className="text-sm text-sub">총지출</dt>
@@ -92,21 +90,21 @@ export const Dashboard = (props: DashboardProps) => {
         </div>
       </dl>
 
-      {/* 순수입: 흑자면 검정 테두리, 적자면 빨강 */}
-      <div className={`mt-4 rounded-2xl border-2 px-4 py-3.5 transition-colors duration-300 md:px-6 md:py-5 ${inRed ? 'border-loss bg-loss text-white' : 'border-ink'}`}>
-        <p className="flex flex-wrap items-end justify-between gap-x-3">
-          <span className="pb-2 text-base font-bold">{name} 순수입</span>
-          <span className="final-total whitespace-nowrap text-[1.75rem] leading-tight">
-            {loading ? '' : plain(summary.net)}
-            <span className="ml-0.5 text-base font-semibold tracking-normal">원</span>
-          </span>
-        </p>
-        <p className={`mt-2 text-sm ${inRed ? 'text-white' : 'text-sub'}`}>
-          {summary.fixedKnown ? '사업비, 고정비, 생활비까지 다 뺀 돈' : `이 기기에는 ${m}월 고정비 체크 기록이 없어서, 고정비 목록은 안 뺀 금액`}
+      {/* 전재산 */}
+      <div className="mt-4 rounded-2xl border border-ink px-4 pb-3.5 pt-1.5 md:px-6 md:pb-5 md:pt-3">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-base font-bold">전재산</p>
+          <button type="button" onClick={() => setEditingWorth(true)} className="btn-small -mr-2">
+            <Pencil size={15} aria-hidden /> 고치기
+          </button>
+        </div>
+        <p className="min-h-9 whitespace-nowrap text-[1.625rem] font-extrabold leading-9 tracking-[-0.03em]">
+          {loading ? '' : plain(netWorth)}
+          <span className="ml-0.5 text-base font-semibold tracking-normal">{loading ? '' : '원'}</span>
         </p>
       </div>
 
-      <div className="mt-9 space-y-11">
+      <div className="mt-6 space-y-11">
         {isCurrentMonth && <Today incomes={incomes} expenses={expenses} onEntry={onEntry} />}
         <Spending {...props} name={name} limit={limit} />
         {isCurrentMonth && <FixedList {...props} />}
@@ -138,15 +136,10 @@ const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 
 
   const column = (kind: 'income' | 'expense', title: string, items: Item[], empty: string, totalLabel: string, total: string, red: boolean) => (
     <section className="flex min-w-0 flex-col">
-      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-ink">
-        <h2 className="text-lg font-bold tracking-[-0.02em]">
-          {title}
-          {items.length > 0 && <span className="ml-1.5 text-sm font-medium tracking-normal text-sub">{items.length}건</span>}
-        </h2>
-        <button type="button" onClick={() => onEntry({ mode: 'add', kind, date: today })} aria-label={kind === 'income' ? '오늘 수입 추가' : '오늘 지출 추가'} className="btn-small -mr-2.5">
-          <Plus size={16} aria-hidden /> 추가
-        </button>
-      </div>
+      <h2 className="flex min-h-11 items-center border-b border-ink text-lg font-bold tracking-[-0.02em]">
+        {title}
+        {items.length > 0 && <span className="ml-1.5 text-sm font-medium tracking-normal text-sub">{items.length}건</span>}
+      </h2>
       {items.length === 0 ? (
         <p className="py-5 text-sm text-sub">{empty}</p>
       ) : (
@@ -166,10 +159,23 @@ const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 
     </section>
   );
 
+  const big = 'flex h-16 items-center justify-center gap-1.5 rounded-2xl border-2 border-ink text-lg font-bold transition-colors duration-150';
+
   return (
-    <div className="grid gap-9 md:grid-cols-2 md:gap-8">
-      {column('income', '오늘 수입', earned, '아직 들어온 돈이 없어.', '오늘 순수입', `${signed(net)}원`, net < 0)}
-      {column('expense', '오늘 지출', used, '아직 쓴 돈이 없어.', '오늘 쓴 돈', won(spent), false)}
+    <div>
+      {/* 한 손으로 바로 누르는 큰 버튼 */}
+      <div className="grid grid-cols-2 gap-2.5 md:gap-8">
+        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'income', date: today })} className={`${big} hover:bg-wash active:bg-line`}>
+          <Plus size={22} strokeWidth={2.4} aria-hidden /> 수입 쓰기
+        </button>
+        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: today })} className={`${big} bg-ink text-white hover:bg-ink-soft active:bg-ink-soft`}>
+          <Plus size={22} strokeWidth={2.4} aria-hidden /> 지출 쓰기
+        </button>
+      </div>
+      <div className="mt-7 grid gap-9 md:grid-cols-2 md:gap-8">
+        {column('income', '오늘 수입', earned, '아직 들어온 돈이 없어.', '오늘 순수입', `${signed(net)}원`, net < 0)}
+        {column('expense', '오늘 지출', used, '아직 쓴 돈이 없어.', '오늘 쓴 돈', won(spent), false)}
+      </div>
     </div>
   );
 };

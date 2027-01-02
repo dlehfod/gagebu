@@ -387,10 +387,12 @@ export function App() {
 
   // 폰 상단 바 색을 화면 맨 위 색과 맞춘다 (로그인 화면은 검정)
   const onHome = activeTab === 'home';
+  const inRed = summary.net < 0;
   const signedIn = !isSupabaseConfigured || sessionUserId !== undefined;
   useEffect(() => {
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', signedIn ? '#FFFFFF' : '#14161A');
-  }, [signedIn]);
+    const color = !signedIn ? '#14161A' : !onHome ? '#FFFFFF' : inRed ? '#C4122F' : '#14161A';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+  }, [signedIn, onHome, inRed]);
 
   const go = (tab: Tab) => {
     setActiveTab(tab);
@@ -416,7 +418,12 @@ export function App() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[1040px] flex-col px-5 md:px-8">
-      <header className="flex items-center justify-between gap-3 pt-[env(safe-area-inset-top)] md:mb-8 md:gap-6 md:border-b md:border-line">
+      {/* 폰 홈에서는 머리글부터 순수입까지 한 덩어리로 칠한다 (흑자 검정, 적자 빨강) */}
+      <header
+        className={`-mx-5 flex items-center justify-between gap-3 px-5 pt-[env(safe-area-inset-top)] transition-colors duration-300 md:mx-0 md:mb-8 md:gap-6 md:border-b md:border-line md:bg-white md:px-0 md:text-ink ${
+          onHome ? (inRed ? 'bg-loss text-white' : 'bg-ink text-white') : ''
+        }`}
+      >
         <h1 className="flex h-14 items-center text-base font-bold tracking-[-0.01em] md:h-16">이도영 43세(빠른) 미혼</h1>
         <nav className="hidden md:flex" aria-label="화면 이동">
           {TABS.map(([key, label]) => (
@@ -433,7 +440,7 @@ export function App() {
             </button>
           ))}
         </nav>
-        {onHome && <span className="shrink-0 text-sm text-sub md:hidden">{dayLabel(getLocalDateString())}</span>}
+        {onHome && <span className="shrink-0 text-sm md:hidden">{dayLabel(getLocalDateString())}</span>}
         {/* 홈과 내역에는 쓰는 자리가 따로 있다 */}
         {!onHome && activeTab !== 'history' && (
           <button type="button" onClick={() => setEntry({ mode: 'add', kind: 'expense' })} className="btn-small -mr-2.5 md:hidden">
