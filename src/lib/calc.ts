@@ -54,7 +54,7 @@ const SNACK = '군것질';
 export const toViewExpense = (e: Expense): Expense => {
   const category: ExpenseCategory = e.category in CATEGORIES ? e.category : 'entertainment';
   const memo = e.memo?.trim() || undefined;
-  const movable = category === 'entertainment' || category === 'food' || category === 'shopping';
+  const movable = category !== 'business' && category !== 'fixed';
   if (movable && memo?.includes(SNACK)) {
     return { ...e, category: 'food', memo: memo === SNACK ? undefined : memo };
   }
@@ -64,13 +64,13 @@ export const toViewExpense = (e: Expense): Expense => {
 export const withoutSnack = (tags: string[]) => tags.filter(t => t.trim() !== SNACK);
 
 // ───────── 한 달 계산 (홈·내역·조언이 모두 이 함수 하나를 쓴다) ─────────
-export const LIVING: ExpenseCategory[] = ['food', 'entertainment', 'shopping'];
+export const LIVING: ExpenseCategory[] = ['food', 'entertainment', 'shopping', 'other'];
 export const OUTSIDE: ExpenseCategory[] = ['business', 'fixed'];
 
 export interface MonthSummary {
   income: number;
   byCategory: Record<ExpenseCategory, number>;
-  /** 식비 + 나쁜짓 + 물건 */
+  /** 식비 + 나쁜짓 + 물건 + 일상 */
   living: number;
   /** 생활비 + 사업비 + 고정비 */
   spent: number;
@@ -91,7 +91,7 @@ export const summarizeMonth = (
   fixedExpenses: FixedExpense[],
   paidIds: string[] | null,
 ): MonthSummary => {
-  const byCategory: Record<ExpenseCategory, number> = { food: 0, entertainment: 0, shopping: 0, business: 0, fixed: 0 };
+  const byCategory: Record<ExpenseCategory, number> = { food: 0, entertainment: 0, shopping: 0, other: 0, business: 0, fixed: 0 };
   expenses
     .filter(e => e.date.startsWith(month) && !e.is_pending)
     .forEach(e => {

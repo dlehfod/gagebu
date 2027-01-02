@@ -16,6 +16,7 @@ const STORAGE_KEYS = {
   FOOD_TAGS: 'app_food_tags',
   ENTERTAINMENT_TAGS: 'app_entertainment_tags',
   SHOPPING_TAGS: 'app_shopping_tags',
+  DAILY_TAGS: 'app_daily_tags',
 };
 
 // 기본 샘플 데이터 (앱 최초 실행 시 즉시 시각적으로 확인할 수 있도록 기본값 제공)
@@ -43,6 +44,7 @@ const DEFAULT_BUSINESS_TAGS: string[] = ['광고비', '바이브코딩', '세금
 const DEFAULT_FOOD_TAGS: string[] = ['한끼', '장보기', '생필품', '기타'];
 const DEFAULT_ENTERTAINMENT_TAGS: string[] = ['나이트', '차비', '여자만남', '어플', '술값', '기타'];
 const DEFAULT_SHOPPING_TAGS: string[] = ['옷', '기타물건'];
+const DEFAULT_DAILY_TAGS: string[] = ['전자담배', '이발'];
 
 export const storageService = {
   // === INCOMES ===
@@ -672,6 +674,35 @@ export const storageService = {
     if (!cleanNew) return current;
     const updated = current.map(t => (t === oldTag ? cleanNew : t));
     localStorage.setItem(STORAGE_KEYS.SHOPPING_TAGS, JSON.stringify(Array.from(new Set(updated))));
+    return updated;
+  },
+
+  // === 일상 구분 태그 ===
+  async getDailyTags(): Promise<string[]> {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.DAILY_TAGS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return Array.from(new Set(parsed));
+      }
+    } catch {}
+    localStorage.setItem(STORAGE_KEYS.DAILY_TAGS, JSON.stringify(DEFAULT_DAILY_TAGS));
+    return DEFAULT_DAILY_TAGS;
+  },
+
+  async addDailyTag(tag: string): Promise<string[]> {
+    const current = await this.getDailyTags();
+    const cleanTag = tag.trim();
+    if (!cleanTag || current.includes(cleanTag)) return current;
+    const updated = [...current, cleanTag];
+    localStorage.setItem(STORAGE_KEYS.DAILY_TAGS, JSON.stringify(updated));
+    return updated;
+  },
+
+  async deleteDailyTag(tag: string): Promise<string[]> {
+    const current = await this.getDailyTags();
+    const updated = current.filter(t => t !== tag);
+    localStorage.setItem(STORAGE_KEYS.DAILY_TAGS, JSON.stringify(updated));
     return updated;
   }
 };

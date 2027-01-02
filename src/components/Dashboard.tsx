@@ -237,7 +237,7 @@ const Spending = ({
         </button>
       }
     >
-      <div className="mt-4 grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 md:gap-3">{TILE_ORDER.map(key => tile(key, 'border border-line hover:border-ink'))}</div>
+      <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">{TILE_ORDER.map(key => tile(key, 'border border-line hover:border-ink'))}</div>
 
       <p className="mt-5 flex justify-between gap-3 text-sm">
         <span className="font-semibold">사업비와 고정비</span>

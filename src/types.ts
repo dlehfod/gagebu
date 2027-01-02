@@ -2,6 +2,7 @@ export type ExpenseCategory =
   | 'food'
   | 'entertainment'
   | 'shopping'
+  | 'other' // 화면 이름은 '일상'. DB가 이미 허용하는 이름이라 그대로 쓴다
   | 'fixed'
   | 'business';
 
@@ -14,6 +15,7 @@ export const CATEGORIES: Record<ExpenseCategory, CategoryInfo> = {
   food: { label: '식비', description: '한끼, 장보기, 생필품' },
   entertainment: { label: '나쁜짓', description: '나이트, 차비, 여자만남, 어플, 술값' },
   shopping: { label: '물건', description: '옷, 기타물건, 잡화' },
+  other: { label: '일상', description: '전자담배, 이발' },
   fixed: { label: '고정비', description: '월세, 통신비, 보험, 연금' },
   business: { label: '사업비', description: '광고비, 서버비, 바이브코딩, 세금' },
 };

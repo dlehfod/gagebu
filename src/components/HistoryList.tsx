@@ -18,7 +18,7 @@ interface HistoryListProps {
 }
 
 type Filter = 'all' | 'expense' | 'income' | ExpenseCategory;
-const FILTERS: Filter[] = ['all', 'expense', 'income', 'food', 'entertainment', 'shopping', 'business', 'fixed'];
+const FILTERS: Filter[] = ['all', 'expense', 'income', 'food', 'entertainment', 'shopping', 'other', 'business', 'fixed'];
 const filterLabel = (f: Filter) => (f === 'all' ? '전체' : f === 'expense' ? '지출' : f === 'income' ? '수입' : CATEGORIES[f].label);
 
 export const HistoryList = ({

@@ -39,7 +39,7 @@ export const SettingsModal = ({ settings, onSave, onSignOut }: SettingsModalProp
           <div>
             <span className="mb-1.5 block text-sm font-semibold">한 달 생활비 한도</span>
             <MoneyInput label="한 달 생활비 한도" value={limit} onChange={setLimit} />
-            <p className="mt-1.5 text-sm text-sub">{readWon(Number(limit))}. 식비, 나쁜짓, 물건에 쓴 돈만 세고 사업비와 고정비는 빼.</p>
+            <p className="mt-1.5 text-sm text-sub">{readWon(Number(limit))}. 식비, 나쁜짓, 물건, 일상에 쓴 돈만 세고 사업비와 고정비는 빼.</p>
           </div>
           <div>
             <Field label="내 목표">

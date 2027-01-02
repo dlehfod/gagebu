@@ -26,7 +26,7 @@ interface EntrySheetProps {
   onDelete: (item: Item) => void;
 }
 
-const ORDER: ExpenseCategory[] = ['food', 'entertainment', 'shopping', 'business', 'fixed'];
+const ORDER: ExpenseCategory[] = ['food', 'entertainment', 'shopping', 'other', 'business', 'fixed'];
 
 const TAGS: Record<
   ExpenseCategory,
@@ -46,6 +46,11 @@ const TAGS: Record<
     load: () => storageService.getShoppingTags(),
     add: t => storageService.addShoppingTag(t),
     remove: t => storageService.deleteShoppingTag(t),
+  },
+  other: {
+    load: () => storageService.getDailyTags(),
+    add: t => storageService.addDailyTag(t),
+    remove: t => storageService.deleteDailyTag(t),
   },
   business: {
     load: () => storageService.getBusinessTags(),
@@ -170,7 +175,7 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
       {kind === 'expense' && (
         <div>
           <span className="mb-1.5 block text-sm font-semibold">큰 범주</span>
-          <div className="grid grid-cols-5 gap-1.5" role="group" aria-label="큰 범주">
+          <div className="grid grid-cols-6 gap-1 min-[360px]:gap-1.5" role="group" aria-label="큰 범주">
             {ORDER.map(key => (
               <button
                 key={key}
@@ -180,7 +185,7 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
                   if (key !== category) setMemo('');
                   setCategory(key);
                 }}
-                className={`flex h-16 flex-col items-center justify-center gap-1 rounded-xl border text-xs font-semibold transition-colors duration-150 ${
+                className={`flex h-16 min-w-0 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-xl border text-xs font-semibold tracking-[-0.03em] transition-colors duration-150 ${
                   category === key ? 'border-ink bg-ink text-white' : 'border-line hover:border-ink'
                 }`}
               >
@@ -190,7 +195,7 @@ const EntryForm = ({ target, onClose, onAdd, onUpdate, onDelete }: EntrySheetPro
             ))}
           </div>
           {/* 고른 큰 범주에서 세부 항목 칸으로 이어지는 꼬리 */}
-          <div className="grid grid-cols-5 gap-1.5 pt-1" aria-hidden>
+          <div className="grid grid-cols-6 gap-1 pt-1 min-[360px]:gap-1.5" aria-hidden>
             {ORDER.map(key => (
               <span key={key} className={`mx-auto h-2 w-4 [clip-path:polygon(50%_0,100%_100%,0_100%)] ${category === key ? 'bg-wash' : ''}`} />
             ))}

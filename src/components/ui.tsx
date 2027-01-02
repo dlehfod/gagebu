@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { ArrowDownLeft, Briefcase, ChevronLeft, ChevronRight, House, ShoppingBag, Utensils, Wine, X, type LucideIcon } from 'lucide-react';
+import { ArrowDownLeft, Briefcase, ChevronLeft, ChevronRight, House, Scissors, ShoppingBag, Utensils, Wine, X, type LucideIcon } from 'lucide-react';
 import { CATEGORIES, type Expense, type ExpenseCategory, type Income } from '../types';
 import { plain, signed } from '../lib/calc';
 
@@ -9,6 +9,7 @@ const ICONS: Record<ExpenseCategory, LucideIcon> = {
   food: Utensils,
   entertainment: Wine,
   shopping: ShoppingBag,
+  other: Scissors,
   business: Briefcase,
   fixed: House,
 };
