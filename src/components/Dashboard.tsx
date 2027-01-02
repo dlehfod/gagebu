@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronRight, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { CATEGORIES, getLocalDateString, type Expense, type ExpenseCategory, type FixedExpense, type Income, type Settings } from '../types';
-import { LIVING, OUTSIDE, dayLabel, daysInMonth, manWon, monthNumber, plain, signed, won, type MonthSummary } from '../lib/calc';
+import { LIVING, OUTSIDE, daysInMonth, manWon, monthNumber, plain, signed, won, type MonthSummary } from '../lib/calc';
 import { Bar, CategoryIcon, Field, ItemRow, MoneyInput, MonthNav, Section, Sheet, type Item } from './ui';
 import type { EntryTarget } from './EntrySheet';
+
+/** 지출 분류 칸 순서 (식비, 물건, 나쁜짓) */
+const TILE_ORDER = [...LIVING].sort((a, b) => (a === 'entertainment' ? 1 : 0) - (b === 'entertainment' ? 1 : 0));
 
 interface DashboardProps {
   loading: boolean;
@@ -24,10 +27,13 @@ interface DashboardProps {
   onUpdateFixedExpense: (id: string, updates: Partial<FixedExpense>) => void;
   onDeleteFixedExpense: (id: string) => void;
   onUpdateNetWorth: (amount: number) => void;
+  onOpenHistory: () => void;
+  onDownload: () => void;
 }
 
+// 칸 순서: 달 → 전재산 → 이번 달 요약 → 오늘 수입·오늘 쓴 돈 → 지출 분류 → 고정비 → 날짜별 내역
 export const Dashboard = (props: DashboardProps) => {
-  const { loading, month, isCurrentMonth, summary, incomes, expenses, netWorth, settings, onEntry } = props;
+  const { loading, month, isCurrentMonth, summary, incomes, expenses, netWorth, settings, onEntry, onOpenHistory } = props;
   const [editingWorth, setEditingWorth] = useState(false);
 
   const m = monthNumber(month);
@@ -35,77 +41,85 @@ export const Dashboard = (props: DashboardProps) => {
   const inRed = summary.net < 0;
   const limit = settings.monthly_discretionary_limit || 1000000;
   const left = limit - summary.living;
-  const daysLeft = daysInMonth(month) - new Date().getDate() + 1;
-  const perDay = Math.floor(left / daysLeft / 1000) * 1000;
-
-  const netText = plain(summary.net);
+  const worthText = plain(netWorth);
 
   return (
-    <div className="pb-28 md:grid md:grid-cols-[360px_minmax(0,1fr)] md:gap-12 md:pb-16">
-      {/* 순수입: 흑자면 검정, 적자면 빨강 */}
-      <div
-        className={`-mx-5 -mt-px self-start px-5 pb-5 text-white transition-colors duration-300 md:sticky md:top-6 md:mx-0 md:mt-0 md:rounded-2xl md:p-7 ${
-          inRed ? 'bg-loss' : 'bg-ink'
-        }`}
-      >
-        <MonthNav month={month} onMove={props.onMoveMonth} onReset={props.onResetMonth} isCurrent={isCurrentMonth} onDark />
-
-        <div className="mt-5" aria-busy={loading}>
-          <p className="text-base font-semibold">{name} 순수입</p>
-          {loading ? (
-            <div className="mt-2 h-[68px] w-56 animate-pulse rounded-lg bg-white/15" />
-          ) : (
-            <p className={`final-total mt-1 leading-tight whitespace-nowrap ${netText.length > 11 ? 'text-[clamp(1.75rem,9vw,2.125rem)]' : netText.length > 9 ? 'text-[clamp(2rem,11vw,2.75rem)]' : 'text-[2.75rem]'}`}>
-              {netText}
-              <span className="ml-1 text-xl font-semibold tracking-normal">원</span>
-            </p>
-          )}
-          <p className="mt-3 text-sm text-white/80">
-            {summary.fixedKnown ? '사업비, 고정비, 생활비까지 다 뺀 돈' : `이 기기에는 ${m}월 고정비 체크 기록이 없어서, 고정비 목록은 안 뺀 금액`}
-          </p>
-        </div>
-
-        <div className="mt-6 border-t border-white/25 pt-5">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-3">
-            <span className="text-base font-semibold">한 달 생활비 {manWon(limit)}</span>
-            <span className="text-sm text-white/80">사업비, 고정비 빼고</span>
-          </p>
-          <div className="mt-3 flex items-start justify-between gap-3">
-            <div>
-              <p className="text-sm text-white/80">{isCurrentMonth ? '지금까지 쓴 돈' : `${m}월에 쓴 돈`}</p>
-              <p className="mt-0.5 whitespace-nowrap text-[clamp(1rem,5.2vw,1.25rem)] font-bold tracking-[-0.02em]">{loading ? '' : won(summary.living)}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-sm text-white/80">{left >= 0 ? '남은 돈' : '한도 넘은 돈'}</p>
-              <p className="mt-0.5 whitespace-nowrap text-[clamp(1rem,5.2vw,1.25rem)] font-bold tracking-[-0.02em]">{loading ? '' : won(Math.abs(left))}</p>
-            </div>
-          </div>
-          <div className="mt-3">
-            <Bar ratio={loading ? 0 : summary.living / limit} tone={left < 0 && !inRed ? 'bright' : 'white'} />
-          </div>
-          <p className="mt-2 flex justify-between gap-3 text-sm text-white/80">
-            <span>{Math.round((summary.living / limit) * 100)}% 씀</span>
-            {isCurrentMonth && perDay > 0 && <span className="shrink-0">남은 날 하루 {won(perDay)}씩</span>}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setEditingWorth(true)}
-          className="-mb-2 mt-5 flex min-h-12 w-full items-center justify-between gap-3 border-t border-white/25 pt-3 text-left"
-        >
-          <span className="text-sm font-semibold">전재산</span>
-          <span className="flex items-center gap-2 text-base font-bold">
-            {loading ? '' : won(netWorth)}
-            <Pencil size={15} aria-label="고치기" />
-          </span>
-        </button>
+    <div className="mx-auto max-w-[680px] pb-28 md:pb-16">
+      <div className="relative">
+        <MonthNav month={month} onMove={props.onMoveMonth} onReset={props.onResetMonth} isCurrent={isCurrentMonth} />
+        {isCurrentMonth && (
+          <button type="button" onClick={props.onDownload} aria-label="AI 분석용으로 전체 기록 받기" className="btn-small absolute -right-2.5 top-0">
+            <Download size={16} aria-hidden /> 기록 받기
+          </button>
+        )}
       </div>
 
-      <div className="space-y-11 pt-6 md:pt-0">
+      {/* 전재산 */}
+      <div className="mt-2 rounded-2xl bg-ink px-5 pb-5 pt-3 text-white md:px-7 md:pb-7 md:pt-5">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-base font-semibold">전재산</p>
+          <button
+            type="button"
+            onClick={() => setEditingWorth(true)}
+            className="-mr-2.5 inline-flex h-11 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold transition-colors duration-150 hover:bg-white/15"
+          >
+            <Pencil size={15} aria-hidden /> 고치기
+          </button>
+        </div>
+        {loading ? (
+          <div className="h-12 w-52 animate-pulse rounded-lg bg-white/15" />
+        ) : (
+          <p className={`whitespace-nowrap font-extrabold leading-tight tracking-[-0.03em] ${worthText.length > 11 ? 'text-[clamp(1.5rem,8vw,2.125rem)]' : 'text-[clamp(1.875rem,9.5vw,2.625rem)]'}`}>
+            {worthText}
+            <span className="ml-1 text-xl font-semibold tracking-normal">원</span>
+          </p>
+        )}
+      </div>
+
+      {/* 이번 달 요약: 총지출, 남은 생활비, 그리고 순수입. 번 돈 합계는 보여주지 않는다 */}
+      <dl className="mt-5 grid grid-cols-2" aria-busy={loading}>
+        <div className="min-w-0 pr-3">
+          <dt className="text-sm text-sub">총지출</dt>
+          <dd className="mt-0.5 whitespace-nowrap text-[clamp(1.0625rem,5.2vw,1.375rem)] font-bold leading-[1.4] tracking-[-0.02em]">{loading ? '' : won(summary.spent)}</dd>
+          <dd className="text-xs text-sub">사업비, 고정비 포함</dd>
+        </div>
+        <div className="min-w-0 border-l border-line pl-4">
+          <dt className="text-sm text-sub">{left >= 0 ? '남은 생활비' : '생활비 넘은 돈'}</dt>
+          <dd className={`mt-0.5 whitespace-nowrap text-[clamp(1.0625rem,5.2vw,1.375rem)] font-bold leading-[1.4] tracking-[-0.02em] ${left < 0 ? 'text-loss' : ''}`}>
+            {loading ? '' : won(Math.abs(left))}
+          </dd>
+          <dd className="text-xs text-sub">한도 {manWon(limit)}</dd>
+        </div>
+      </dl>
+
+      {/* 순수입: 흑자면 검정 테두리, 적자면 빨강 */}
+      <div className={`mt-4 rounded-2xl border-2 px-4 py-3.5 transition-colors duration-300 md:px-6 md:py-5 ${inRed ? 'border-loss bg-loss text-white' : 'border-ink'}`}>
+        <p className="flex flex-wrap items-end justify-between gap-x-3">
+          <span className="pb-2 text-base font-bold">{name} 순수입</span>
+          <span className="final-total whitespace-nowrap text-[1.75rem] leading-tight">
+            {loading ? '' : plain(summary.net)}
+            <span className="ml-0.5 text-base font-semibold tracking-normal">원</span>
+          </span>
+        </p>
+        <p className={`mt-2 text-sm ${inRed ? 'text-white' : 'text-sub'}`}>
+          {summary.fixedKnown ? '사업비, 고정비, 생활비까지 다 뺀 돈' : `이 기기에는 ${m}월 고정비 체크 기록이 없어서, 고정비 목록은 안 뺀 금액`}
+        </p>
+      </div>
+
+      <div className="mt-9 space-y-11">
         {isCurrentMonth && <Today incomes={incomes} expenses={expenses} onEntry={onEntry} />}
-        <Spending {...props} name={name} />
+        <Spending {...props} name={name} limit={limit} />
         {isCurrentMonth && <FixedList {...props} />}
+        <button
+          type="button"
+          onClick={onOpenHistory}
+          className="flex min-h-[60px] w-full items-center justify-between gap-3 border-y border-ink text-left transition-colors duration-150 hover:bg-wash"
+        >
+          <span className="text-lg font-bold tracking-[-0.02em]">{isCurrentMonth ? '날짜별 내역' : `${m}월 내역`}</span>
+          <span className="flex items-center gap-0.5 text-sm font-semibold">
+            내역에서 보기 <ChevronRight size={18} aria-hidden />
+          </span>
+        </button>
       </div>
 
       <WorthSheet open={editingWorth} current={netWorth} onClose={() => setEditingWorth(false)} onSave={props.onUpdateNetWorth} />
@@ -113,37 +127,28 @@ export const Dashboard = (props: DashboardProps) => {
   );
 };
 
-// ───────── 오늘 ─────────
+// ───────── 오늘: 왼쪽(폰은 위) 수입, 오른쪽(폰은 아래) 쓴 돈 ─────────
 const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 'expenses' | 'onEntry'>) => {
   const today = getLocalDateString();
-  const items: Item[] = [
-    ...incomes.map(i => ({ ...i, isExpense: false as const })),
-    ...expenses.map(e => ({ ...e, isExpense: true as const })),
-  ]
-    .filter(i => i.date === today)
-    .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-  const spent = items.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0);
-  const net = items.reduce((s, i) => s + (i.isExpense ? 0 : i.amount), 0) - spent;
-  return (
-    <Section title="오늘" aside={<span className="text-sm text-sub">{dayLabel(today)}</span>}>
-      <p className="flex flex-wrap justify-between gap-x-3 border-b border-line py-3 text-base">
-        <span>
-          오늘 쓴 돈 <b className="font-bold">{won(spent)}</b>
-        </span>
-        <span>
-          순수입 <b className={`font-bold ${net < 0 ? 'text-loss' : ''}`}>{signed(net)}원</b>
-        </span>
-      </p>
-      <div className="grid grid-cols-2 gap-2 pb-3 pt-2.5">
-        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense', date: today })} className="btn-ink">
-          오늘 지출 쓰기
-        </button>
-        <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'income', date: today })} className="btn-line">
-          오늘 수입 쓰기
+  const newest = (a: Item, b: Item) => (b.created_at || '').localeCompare(a.created_at || '');
+  const earned: Item[] = incomes.filter(i => i.date === today).map(i => ({ ...i, isExpense: false as const })).sort(newest);
+  const used: Item[] = expenses.filter(e => e.date === today).map(e => ({ ...e, isExpense: true as const })).sort(newest);
+  const spent = used.reduce((s, i) => s + (i.isExpense && !i.is_pending ? i.amount : 0), 0);
+  const net = earned.reduce((s, i) => s + i.amount, 0) - spent;
+
+  const column = (kind: 'income' | 'expense', title: string, items: Item[], empty: string, totalLabel: string, total: string, red: boolean) => (
+    <section className="flex min-w-0 flex-col">
+      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-ink">
+        <h2 className="text-lg font-bold tracking-[-0.02em]">
+          {title}
+          {items.length > 0 && <span className="ml-1.5 text-sm font-medium tracking-normal text-sub">{items.length}건</span>}
+        </h2>
+        <button type="button" onClick={() => onEntry({ mode: 'add', kind, date: today })} aria-label={kind === 'income' ? '오늘 수입 추가' : '오늘 지출 추가'} className="btn-small -mr-2.5">
+          <Plus size={16} aria-hidden /> 추가
         </button>
       </div>
       {items.length === 0 ? (
-        <p className="py-3 text-sm text-sub">아직 쓴 기록이 없어.</p>
+        <p className="py-5 text-sm text-sub">{empty}</p>
       ) : (
         <div className="rows">
           {items.map(item => (
@@ -151,13 +156,42 @@ const Today = ({ incomes, expenses, onEntry }: Pick<DashboardProps, 'incomes' | 
           ))}
         </div>
       )}
-    </Section>
+      <p className="mt-auto flex items-baseline justify-between gap-3 border-t border-ink pt-3">
+        <span className="text-base font-semibold">
+          {totalLabel}
+          {kind === 'income' && <span className="block text-xs font-normal text-sub">오늘 쓴 돈까지 뺀 돈</span>}
+        </span>
+        <b className={`whitespace-nowrap text-xl font-bold tracking-[-0.02em] ${red ? 'text-loss' : ''}`}>{total}</b>
+      </p>
+    </section>
+  );
+
+  return (
+    <div className="grid gap-9 md:grid-cols-2 md:gap-8">
+      {column('income', '오늘 수입', earned, '아직 들어온 돈이 없어.', '오늘 순수입', `${signed(net)}원`, net < 0)}
+      {column('expense', '오늘 지출', used, '아직 쓴 돈이 없어.', '오늘 쓴 돈', won(spent), false)}
+    </div>
   );
 };
 
-// ───────── 쓴 돈 ─────────
-const Spending = ({ month, isCurrentMonth, summary, expenses, fixedExpenses, paidFixedIds, onEntry, name }: DashboardProps & { name: string }) => {
+// ───────── 지출 분류 ─────────
+const Spending = ({
+  month,
+  isCurrentMonth,
+  loading,
+  summary,
+  expenses,
+  fixedExpenses,
+  paidFixedIds,
+  onEntry,
+  onOpenHistory,
+  name,
+  limit,
+}: DashboardProps & { name: string; limit: number }) => {
   const [opened, setOpened] = useState<ExpenseCategory | null>(null);
+  const left = limit - summary.living;
+  const daysLeft = daysInMonth(month) - new Date().getDate() + 1;
+  const perDay = Math.floor(left / daysLeft / 1000) * 1000;
 
   const breakdown = (key: ExpenseCategory) => {
     const map = new Map<string, { amount: number; count: number }>();
@@ -174,76 +208,102 @@ const Spending = ({ month, isCurrentMonth, summary, expenses, fixedExpenses, pai
     return [...map.entries()].sort(([, a], [, b]) => b.amount - a.amount);
   };
 
-  const max = Math.max(...Object.values(summary.byCategory), 1);
+  const share = (key: ExpenseCategory) => (summary.spent > 0 ? Math.round((summary.byCategory[key] / summary.spent) * 100) : 0);
 
-  const row = (key: ExpenseCategory) => {
-    const amount = summary.byCategory[key];
-    const open = opened === key && amount > 0;
-    return (
-      <div key={key}>
-        <button
-          type="button"
-          aria-expanded={amount > 0 ? open : undefined}
-          onClick={() => (amount > 0 ? setOpened(open ? null : key) : onEntry({ mode: 'add', kind: 'expense', category: key }))}
-          className="-mx-2 flex min-h-[64px] w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-150 hover:bg-wash"
-        >
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-wash">
-            <CategoryIcon category={key} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-baseline justify-between gap-3">
-              <span className="text-base font-medium">{CATEGORIES[key].label}</span>
-              <span className={`text-base ${amount > 0 ? 'font-semibold' : 'text-sub'}`}>{won(amount)}</span>
-            </span>
-            <span className="mt-1.5 block">
-              <Bar ratio={amount / max} />
-            </span>
-          </span>
-          {amount > 0 ? (
-            <ChevronDown size={18} className={`shrink-0 text-sub transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden />
-          ) : (
-            <Plus size={18} className="shrink-0 text-sub" aria-label="쓰기" />
-          )}
-        </button>
-        {open && (
-          <div className="mb-3 ml-12 border-t border-line pt-3">
-            <ul className="space-y-2">
-            {breakdown(key).map(([tag, v]) => (
-              <li key={tag} className="flex items-baseline gap-3 pr-7 text-sm">
-                <span className="min-w-0 flex-1 truncate">
-                  {tag}
-                  {v.count > 1 && <span className="ml-1.5 text-sub">{v.count}번</span>}
-                </span>
-                <span className="shrink-0 text-sub">{Math.round((v.amount / amount) * 100)}%</span>
-                <span className="min-w-[5.5rem] shrink-0 text-right">{won(v.amount)}</span>
-              </li>
-            ))}
-            </ul>
-            <button type="button" onClick={() => onEntry({ mode: 'add', kind: 'expense', category: key })} className="btn-small -ml-2.5 mt-1">
-              <Plus size={16} /> {CATEGORIES[key].label} 쓰기
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const tile = (key: ExpenseCategory, look: string) => (
+    <button key={key} type="button" onClick={() => setOpened(key)} className={`flex min-w-0 flex-col rounded-xl p-2.5 text-left md:p-3.5 transition-colors duration-150 ${look}`}>
+      <span className="flex items-center justify-between gap-2">
+        <CategoryIcon category={key} />
+        <span className="text-xs text-sub">{share(key)}%</span>
+      </span>
+      <span className="mt-2 text-sm font-medium">{CATEGORIES[key].label}</span>
+      <span className={`whitespace-nowrap text-[clamp(0.8125rem,3.6vw,1.0625rem)] leading-6 tracking-[-0.03em] ${summary.byCategory[key] > 0 ? 'font-bold' : 'font-medium text-sub'}`}>
+        {won(summary.byCategory[key])}
+      </span>
+      <span className="mt-1.5 flex items-center text-xs text-sub">
+        세부 항목 <ChevronRight size={14} aria-hidden />
+      </span>
+    </button>
+  );
+
+  const amount = opened ? summary.byCategory[opened] : 0;
 
   return (
-    <Section title={`${name} 쓴 돈`} aside={<b className="text-lg font-bold">{won(summary.spent)}</b>}>
-      <p className="flex justify-between gap-3 border-b border-line pb-2 pt-3 text-sm">
-        <span>
-          <span className="font-semibold">생활비</span> <span className="text-sub">사업비, 고정비 빼고</span>
-        </span>
-        <span className="font-semibold">{won(summary.living)}</span>
+    <Section
+      title={`${name} 지출 분류`}
+      aside={
+        <button type="button" onClick={onOpenHistory} className="btn-small -mr-2.5">
+          상세 내역 <ChevronRight size={16} aria-hidden />
+        </button>
+      }
+    >
+      <div className="mt-4 grid grid-cols-2 gap-2 min-[360px]:grid-cols-3 md:gap-3">{TILE_ORDER.map(key => tile(key, 'border border-line hover:border-ink'))}</div>
+
+      <p className="mt-5 flex justify-between gap-3 text-sm">
+        <span className="font-semibold">사업비와 고정비</span>
+        <span className="text-sub">생활비 한도에 안 들어가</span>
       </p>
-      <div className="rows">{LIVING.map(row)}</div>
-      <p className="mt-5 flex justify-between gap-3 border-b border-line pb-2 text-sm">
-        <span>
-          <span className="font-semibold">사업비와 고정비</span> <span className="text-sub">한도에 안 들어가</span>
-        </span>
-        <span className="font-semibold">{won(summary.spent - summary.living)}</span>
+      <div className="mt-2 grid grid-cols-2 gap-2 md:gap-3">{OUTSIDE.map(key => tile(key, 'bg-wash hover:bg-line'))}</div>
+
+      <div className="mt-5 flex items-start justify-between gap-3 border-t border-line pt-4">
+        <div>
+          <p className="text-sm text-sub">{name} 생활비</p>
+          <p className="whitespace-nowrap text-[clamp(1.0625rem,5.2vw,1.375rem)] font-bold leading-[1.4] tracking-[-0.02em]">{loading ? '' : won(summary.living)}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-sm text-sub">{left >= 0 ? `남은 생활비 (한도 ${manWon(limit)})` : `한도 ${manWon(limit)} 넘은 돈`}</p>
+          <p className={`whitespace-nowrap text-[clamp(1.0625rem,5.2vw,1.375rem)] font-bold leading-[1.4] tracking-[-0.02em] ${left < 0 ? 'text-loss' : ''}`}>{loading ? '' : won(Math.abs(left))}</p>
+        </div>
+      </div>
+      <div className="mt-2">
+        <Bar ratio={loading ? 0 : summary.living / limit} tone={left < 0 ? 'loss' : 'ink'} />
+      </div>
+      <p className="mt-2 flex justify-between gap-3 text-sm text-sub">
+        <span>{Math.round((summary.living / limit) * 100)}% 씀</span>
+        {isCurrentMonth && perDay > 0 && <span className="shrink-0">남은 날 하루 {won(perDay)}씩</span>}
       </p>
-      <div className="rows">{OUTSIDE.map(row)}</div>
+
+      <Sheet open={opened !== null} onClose={() => setOpened(null)} title={opened ? `${name} ${CATEGORIES[opened].label}` : ''}>
+        {opened && (
+          <>
+            <p className="flex items-baseline justify-between gap-3 border-b border-ink pb-3">
+              <span className="text-base font-semibold">합계</span>
+              <b className="text-xl font-bold tracking-[-0.02em]">{won(amount)}</b>
+            </p>
+            {amount === 0 ? (
+              <p className="py-6 text-sm text-sub">{name}에 쓴 {CATEGORIES[opened].label} 기록이 없어.</p>
+            ) : (
+              <ul className="rows">
+                {breakdown(opened).map(([tag, v]) => (
+                  <li key={tag} className="py-3">
+                    <span className="flex items-baseline gap-3">
+                      <span className="min-w-0 flex-1 truncate text-base font-medium">
+                        {tag}
+                        {v.count > 1 && <span className="ml-1.5 text-sm font-normal text-sub">{v.count}번</span>}
+                      </span>
+                      <span className="shrink-0 text-sm text-sub">{Math.round((v.amount / amount) * 100)}%</span>
+                      <span className="shrink-0 text-base font-semibold">{won(v.amount)}</span>
+                    </span>
+                    <span className="mt-2 block">
+                      <Bar ratio={v.amount / amount} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOpened(null);
+                onEntry({ mode: 'add', kind: 'expense', category: opened });
+              }}
+              className="btn-line mt-4 w-full"
+            >
+              <Plus size={18} aria-hidden /> {CATEGORIES[opened].label} 쓰기
+            </button>
+          </>
+        )}
+      </Sheet>
     </Section>
   );
 };
@@ -259,7 +319,7 @@ const FixedList = ({ fixedExpenses, paidFixedIds, onToggleFixedPaid, onAddFixedE
 
   return (
     <Section
-      title="이번 달 고정비"
+      title="매달 고정비"
       aside={
         <button type="button" onClick={() => setEditing('new')} className="btn-small -mr-2.5">
           <Plus size={16} /> 추가

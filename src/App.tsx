@@ -3,9 +3,9 @@ import type { Session } from '@supabase/supabase-js';
 import { House, Landmark, MessageSquareText, Plus, ReceiptText, Settings as SettingsIcon } from 'lucide-react';
 import { storageService } from './lib/storage';
 import { supabase, isSupabaseConfigured } from './lib/supabase';
-import { monthOf, shiftMonth, summarizeMonth, toViewExpense } from './lib/calc';
+import { dayLabel, monthOf, shiftMonth, summarizeMonth, toViewExpense } from './lib/calc';
 import { downloadReport } from './lib/report';
-import { type Income, type Expense, type Asset, type Settings, type AssetAdjustment, type FixedExpense } from './types';
+import { getLocalDateString, type Income, type Expense, type Asset, type Settings, type AssetAdjustment, type FixedExpense } from './types';
 import { Dashboard } from './components/Dashboard';
 import { HistoryList } from './components/HistoryList';
 import { AssetManager } from './components/AssetManager';
@@ -385,17 +385,19 @@ export function App() {
     [month, incomes, viewExpenses, fixedExpenses, paidIds],
   );
 
-  // 폰 상단 바 색을 화면 맨 위 색과 맞춘다
+  // 폰 상단 바 색을 화면 맨 위 색과 맞춘다 (로그인 화면은 검정)
   const onHome = activeTab === 'home';
-  const inRed = summary.net < 0;
+  const signedIn = !isSupabaseConfigured || sessionUserId !== undefined;
   useEffect(() => {
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', onHome ? (inRed ? '#C4122F' : '#14161A') : '#FFFFFF');
-  }, [onHome, inRed]);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', signedIn ? '#FFFFFF' : '#14161A');
+  }, [signedIn]);
 
   const go = (tab: Tab) => {
     setActiveTab(tab);
     window.scrollTo(0, 0);
   };
+
+  const download = () => downloadReport({ incomes, expenses: viewExpenses, assets, fixedExpenses, paidFixedIds, settings });
 
   const monthProps = {
     month,
@@ -414,11 +416,7 @@ export function App() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-[1040px] flex-col px-5 md:px-8">
-      <header
-        className={`-mx-5 flex items-center justify-between gap-6 px-5 pt-[env(safe-area-inset-top)] transition-colors duration-300 md:mx-0 md:mb-8 md:border-b md:border-line md:bg-white md:px-0 md:text-ink ${
-          onHome ? (inRed ? 'bg-loss text-white' : 'bg-ink text-white') : ''
-        }`}
-      >
+      <header className="flex items-center justify-between gap-3 pt-[env(safe-area-inset-top)] md:mb-8 md:gap-6 md:border-b md:border-line">
         <h1 className="flex h-14 items-center text-base font-bold tracking-[-0.01em] md:h-16">이도영 43세(빠른) 미혼</h1>
         <nav className="hidden md:flex" aria-label="화면 이동">
           {TABS.map(([key, label]) => (
@@ -435,6 +433,7 @@ export function App() {
             </button>
           ))}
         </nav>
+        {onHome && <span className="shrink-0 text-sm text-sub md:hidden">{dayLabel(getLocalDateString())}</span>}
         {/* 홈과 내역에는 쓰는 자리가 따로 있다 */}
         {!onHome && activeTab !== 'history' && (
           <button type="button" onClick={() => setEntry({ mode: 'add', kind: 'expense' })} className="btn-small -mr-2.5 md:hidden">
@@ -460,6 +459,8 @@ export function App() {
             onUpdateFixedExpense={(id, updates) => attempt(() => handleUpdateFixedExpense(id, updates))}
             onDeleteFixedExpense={id => attempt(() => handleDeleteFixedExpense(id))}
             onUpdateNetWorth={amount => attempt(() => handleDirectUpdateNetWorth(amount))}
+            onOpenHistory={() => go('history')}
+            onDownload={download}
           />
         )}
 
@@ -492,7 +493,7 @@ export function App() {
             settings={settings}
             fixedExpenses={fixedExpenses}
             paidFixedIds={paidFixedIds}
-            onDownload={() => downloadReport({ incomes, expenses: viewExpenses, assets, fixedExpenses, paidFixedIds, settings })}
+            onDownload={download}
           />
         )}
 
